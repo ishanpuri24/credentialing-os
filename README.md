@@ -2,7 +2,7 @@
 
 Standalone, production-ready engine for Clove Dental payer operations. Wave 1 covers the live credentialing matrix, continuous renewals, UCR fee benchmarking, and California renegotiation packets. Wave 2 adds three **internal-only** pilots on the same TypeScript / Express / Vitest / dashboard / GitHub Actions architecture.
 
-**All built-in fixtures, tests, and the default dashboard run on clearly labeled synthetic demo data.** This repository contains no PHI, no real patient data, no real provider NPIs/emails/credentials, and no secrets.
+**When `OD_API_KEY` / `OD_TOKEN` is configured, Credentialing OS reads zero-PHI live Open Dental data.** Remaining modules without a live upstream source are badged `NOT LIVE`. This repository contains no PHI, no real patient data, no real provider NPIs/emails/credentials, and no secrets.
 
 ## Architecture
 
@@ -44,7 +44,9 @@ PHI columns (patient name, DOB, SSN, phone, email, and similar) are stripped on 
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/health` | Liveness, origin, synthetic label |
+| GET | `/api/health` | Liveness, origin, live Open Dental counts, module LIVE / NOT_LIVE status |
+| GET | `/api/v1/freshness` | Fleet freshness board payload |
+| GET | `/api/live/open-dental` | Zero-PHI live clinics, carriers, fee schedules, providers, and PPO aggregates |
 | GET | `/api/matrix` | Matrix + SLA KPIs (`office`, `payer`, `provider`, `slaBand`) |
 | GET | `/api/matrix/reconcile` | Tracker vs grid discrepancies |
 | GET | `/api/matrix/follow-ups` | 14-day follow-up queue |
@@ -64,7 +66,7 @@ PHI columns (patient name, DOB, SSN, phone, email, and similar) are stripped on 
 | GET | `/api/pilots/payer-outreach` | Renewal outreach queue (`state`, `stage`, `daysOut`) |
 | POST | `/api/pilots/payer-outreach/generate` | Generate prioritized outreach drafts for approval |
 
-When no live source is configured, every payload includes `synthetic: true` and a synthetic demo label.
+When Open Dental is live, `/api/health` reports `origin: "open-dental-live"` and `synthetic: false`. Modules that are not yet wired stay `dataStatus: "NOT_LIVE"`. When Open Dental is unconfigured, payloads are labeled `NOT LIVE` and fixture dollars are never presented as live.
 
 ## Environment variables
 
@@ -79,10 +81,13 @@ When no live source is configured, every payload includes `synthetic: true` and 
 | `UCR_SCHEDULE_PATH` | Optional UCR JSON |
 | `PPO_PILOT_OFFICES` | Optional comma-separated pilot offices |
 | `EOB_ERA_PATH` | Optional de-identified EOB/ERA CSV or JSON |
-| `OD_API_KEY` | Open Dental configuration signal; never logged or returned |
+| `OD_API_KEY` | Open Dental API key (`dev/cust` or already `ODFHIR …`); never logged or returned |
+| `OD_TOKEN` | Alternate Open Dental API key name |
 | `OD_ELIGIBILITY_FEED_PATH` | Optional de-identified next-day eligibility CSV or JSON |
+| `CLINIC_REGISTRY_URL` | Optional Core OS clinic registry URL |
+| `CLINIC_REGISTRY_READ_TOKEN` | Optional Core OS clinic registry read token; never logged or returned |
 
-Live matrix mode requires **both** `INSURANCE_GRID_PATH` and `ENROLLMENT_TRACKER_PATH`. Eligibility falls back to synthetic demo data when `OD_API_KEY` or the de-identified feed path is unset.
+Live Open Dental mode uses `OD_API_KEY` or `OD_TOKEN` with a read-only ShortQuery client. Live matrix mode still requires **both** `INSURANCE_GRID_PATH` and `ENROLLMENT_TRACKER_PATH`. Eligibility stays `NOT LIVE` until a de-identified live eligibility feed is wired.
 
 Copy `.env.example` for local names only. Never commit real credentials or PHI.
 

@@ -1,9 +1,9 @@
 /**
  * Pluggable Open Dental eligibility adapter.
  *
- * Runtime uses OD_API_KEY only as a configuration signal. The key is never
+ * Runtime uses OD_API_KEY or OD_TOKEN as a configuration signal. The key is never
  * logged, returned by the API, or written to disk. When the key or a
- * de-identified feed is missing, callers fall back to synthetic demo data.
+ * de-identified feed is missing, eligibility remains NOT LIVE.
  *
  * This adapter accepts only de-identified appointment/chart tokens.
  */
@@ -19,6 +19,7 @@ import type {
   PlanType,
 } from "../types.js";
 import type { AdapterResult } from "./insurance-grid.js";
+import { isOpenDentalConfigured as isOpenDentalKeyConfigured } from "../opendental/auth.js";
 
 export interface OpenDentalAdapterResult extends AdapterResult<EligibilityPrecheckRecord> {
   strippedPhiColumns: string[];
@@ -32,7 +33,7 @@ export interface OpenDentalEligibilityAdapter {
 }
 
 export function isOpenDentalConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
-  return Boolean(env.OD_API_KEY && env.OD_API_KEY.trim() !== "");
+  return isOpenDentalKeyConfigured(env);
 }
 
 export function createOpenDentalAdapter(

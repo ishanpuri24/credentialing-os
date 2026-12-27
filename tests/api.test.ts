@@ -1,17 +1,32 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp } from "../src/app.js";
+import { resetLiveRuntime } from "../src/live/runtime.js";
 import { AS_OF } from "./helpers.js";
 
 describe("HTTP API", () => {
-  const app = createApp({ asOf: AS_OF });
+  const app = createApp({ asOf: AS_OF, env: {} });
+
+  afterEach(() => {
+    resetLiveRuntime();
+  });
 
   it("returns HTTP 200 from /api/health", async () => {
     const response = await request(app).get("/api/health");
     expect(response.status).toBe(200);
     expect(response.body.status).toBe("ok");
     expect(response.body.synthetic).toBe(true);
-    expect(response.body.label).toContain("SYNTHETIC DEMO DATA");
+    expect(response.body.origin).toBe("not-live");
+    expect(response.body.label).toContain("NOT LIVE");
+    expect(response.body.moduleDataStatus.eligibility).toBe("NOT_LIVE");
+  });
+
+  it("returns fleet freshness for the Core OS board", async () => {
+    const response = await request(app).get("/api/v1/freshness");
+    expect(response.status).toBe(200);
+    expect(response.body.origin).toBe("not-live");
+    expect(response.body.synthetic).toBe(true);
+    expect(response.body.openDentalLive).toBe(false);
   });
 
   it("serves matrix, reconciliation, and follow-up endpoints", async () => {
@@ -36,6 +51,9 @@ describe("HTTP API", () => {
     const badState = await request(app).get("/api/renegotiation/packets/California");
 
     expect(renewals.body.items.length).toBeGreaterThan(10);
+    expect(renewals.body.dataStatus).toBe("NOT_LIVE");
+    expect(ucr.body.dataStatus).toBe("NOT_LIVE");
+    expect(ucr.body.rows).toHaveLength(0);
     expect(ucr.body.scenarios).toHaveLength(3);
     expect(packet.body.state).toBe("CA");
     expect(markdown.status).toBe(200);
@@ -63,11 +81,13 @@ describe("HTTP API", () => {
 
     expect(auditor.status).toBe(200);
     expect(auditor.body.synthetic).toBe(true);
-    expect(auditor.body.offices).toEqual(["Riverpark", "Camarillo", "Oxnard", "Encino"]);
-    expect(auditor.body.systematic.length).toBeGreaterThan(0);
-    expect(riverpark.body.lines.every((row: { office: string }) => row.office === "Riverpark")).toBe(true);
-    expect(delta.body.lines.every((row: { payer: string }) => row.payer.includes("Delta"))).toBe(true);
-    expect(variance.body.lines.every((row: { variance: number | null }) => (row.variance ?? 0) >= 20)).toBe(true);
+    expect(auditor.body.dataStatus).toBe("NOT_LIVE");
+    expect(auditor.body.isLive).toBe(false);
+    expect(auditor.body.lines).toHaveLength(0);
+    expect(auditor.body.kpis.annualizedLeakage).toBe(0);
+    expect(riverpark.body.lines).toHaveLength(0);
+    expect(delta.body.lines).toHaveLength(0);
+    expect(variance.body.lines).toHaveLength(0);
 
     const compare = await request(app)
       .post("/api/pilots/ppo-auditor/compare")
@@ -136,13 +156,14 @@ describe("HTTP API", () => {
 
     expect(all.status).toBe(200);
     expect(all.body.minRemaining).toBe(500);
-    expect(all.body.kpis.unusedBenefits500).toBeGreaterThan(0);
-    expect(all.body.frontDeskQueue.length).toBeGreaterThan(0);
-    expect(lapsed.body.records.every((row: { coverageStatus: string }) => row.coverageStatus === "LAPSED")).toBe(true);
-    expect(office.body.records.every((row: { office: string }) => row.office === "Camarillo")).toBe(true);
-    expect(remaining.body.records.every((row: { remainingBenefits: number }) => row.remainingBenefits >= 1000)).toBe(
-      true,
-    );
+    expect(all.body.dataStatus).toBe("NOT_LIVE");
+    expect(all.body.isLive).toBe(false);
+    expect(all.body.records).toHaveLength(0);
+    expect(all.body.kpis.unusedBenefits500).toBe(0);
+    expect(all.body.frontDeskQueue).toHaveLength(0);
+    expect(lapsed.body.records).toHaveLength(0);
+    expect(office.body.records).toHaveLength(0);
+    expect(remaining.body.records).toHaveLength(0);
     expect(JSON.stringify(all.body)).not.toMatch(/patientName|"dob"|ssn/i);
 
     const run = await request(app)
@@ -210,14 +231,12 @@ describe("HTTP API", () => {
 
     expect(all.status).toBe(200);
     expect(all.body.synthetic).toBe(true);
-    expect(all.body.offices).toHaveLength(10);
-    expect(all.body.kpis.cdtCodes).toBe(25);
-    expect(all.body.byOffice).toHaveLength(10);
-    expect(office.body.rows.every((row: { office: string }) => row.office === "Marin")).toBe(true);
-    expect(crowns.body.rows.every((row: { category: string }) => row.category === "crowns")).toBe(true);
+    expect(all.body.dataStatus).toBe("NOT_LIVE");
+    expect(all.body.rows).toHaveLength(0);
+    expect(all.body.kpis.annualMarginLift).toBe(0);
+    expect(office.body.rows).toHaveLength(0);
+    expect(crowns.body.rows).toHaveLength(0);
     expect(lift.body.targetLiftPct).toBe(5);
-    expect(all.body.rows.some((row: { action: string }) => row.action === "Hold")).toBe(true);
-    expect(all.body.kpis.belowPpoCeiling).toBeGreaterThan(0);
 
     const simulate = await request(app)
       .post("/api/pilots/ucr-optimizer/simulate")
@@ -267,12 +286,12 @@ describe("HTTP API", () => {
 
     expect(all.status).toBe(200);
     expect(all.body.synthetic).toBe(true);
-    expect(all.body.offices).toHaveLength(10);
-    expect(all.body.kpis.dropCandidates).toBeGreaterThan(0);
-    expect(all.body.scenarios.some((row: { attritionPct: number }) => row.attritionPct === 35)).toBe(true);
-    expect(all.body.scenarios.some((row: { attritionPct: number }) => row.attritionPct === 50)).toBe(true);
-    expect(office.body.plans.every((row: { office: string }) => row.office === "Marin")).toBe(true);
-    expect(drops.body.plans.every((row: { tier: string }) => row.tier === "DROP_CANDIDATE")).toBe(true);
+    expect(all.body.dataStatus).toBe("NOT_LIVE");
+    expect(all.body.plans).toHaveLength(0);
+    expect(all.body.kpis.dropCandidates).toBe(0);
+    expect(all.body.kpis.billedUcr).toBe(0);
+    expect(office.body.plans).toHaveLength(0);
+    expect(drops.body.plans).toHaveLength(0);
     expect(attrition.body.scenarios[0].attritionPct).toBe(40);
     expect(JSON.stringify(all.body)).not.toMatch(/patientName|"dob"|ssn/i);
 
@@ -327,6 +346,7 @@ describe("HTTP API", () => {
 
     expect(all.status).toBe(200);
     expect(all.body.synthetic).toBe(true);
+    expect(all.body.dataStatus).toBe("NOT_LIVE");
     expect(all.body.autoSend).toBe(false);
     expect(all.body.kpis.window90).toBeGreaterThan(0);
     expect(all.body.kpis.window60).toBeGreaterThan(0);

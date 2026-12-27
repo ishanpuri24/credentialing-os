@@ -157,6 +157,40 @@ footer { color: var(--muted); padding: 0 0 2rem; font-size: 0.9rem; }
   margin: 0 0 0.8rem;
 }
 
+.not-live-badge {
+  background: #9d2f2f;
+  color: #fff;
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.28rem 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  margin: 0 0.4rem 0.8rem 0;
+}
+
+.live-badge {
+  background: #1f6b4a;
+  color: #fff;
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.28rem 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  margin: 0 0.4rem 0.8rem 0;
+}
+
+.banner.live {
+  background: #144832;
+  color: #e7f6ee;
+}
+
+.banner.not-live {
+  background: #9d2f2f;
+  color: #fff;
+}
+
 .queue-item {
   border-top: 1px solid var(--line);
   padding: 0.7rem 0;
