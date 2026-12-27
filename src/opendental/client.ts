@@ -21,6 +21,11 @@ export interface OpenDentalClientOptions {
   baseUrl?: string;
 }
 
+export interface ShortQueryOptions {
+  timeoutMs?: number;
+  maxRetries?: number;
+}
+
 export class OpenDentalClientError extends Error {
   readonly status: number | null;
   readonly retryable: boolean;
@@ -61,13 +66,13 @@ export class OpenDentalClient {
     return asRecordArray(payload);
   }
 
-  async shortQuery(sql: string): Promise<Record<string, unknown>[]> {
+  async shortQuery(sql: string, options: ShortQueryOptions = {}): Promise<Record<string, unknown>[]> {
     const command = assertReadOnlySql(sql);
     const rows: Record<string, unknown>[] = [];
     let offset = 0;
     for (let page = 0; page < 80; page += 1) {
       const path = offset === 0 ? "/queries/ShortQuery" : `/queries/ShortQuery?Offset=${offset}`;
-      const payload = await this.requestJson("PUT", path, { SqlCommand: command });
+      const payload = await this.requestJson("PUT", path, { SqlCommand: command }, options);
       const batch = asRecordArray(payload);
       rows.push(...batch);
       if (batch.length < SHORT_QUERY_PAGE_SIZE) break;
@@ -76,15 +81,21 @@ export class OpenDentalClient {
     return rows;
   }
 
-  private async requestJson(method: "GET" | "PUT", path: string, body?: unknown): Promise<unknown> {
+  private async requestJson(
+    method: "GET" | "PUT",
+    path: string,
+    body?: unknown,
+    options: ShortQueryOptions = {},
+  ): Promise<unknown> {
+    const maxRetries = options.maxRetries ?? this.maxRetries;
     let lastError: unknown;
-    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       try {
-        return await this.requestJsonOnce(method, path, body);
+        return await this.requestJsonOnce(method, path, body, options.timeoutMs);
       } catch (error) {
         lastError = error;
         const retryable = isRetryableError(error);
-        if (!retryable || attempt === this.maxRetries) {
+        if (!retryable || attempt === maxRetries) {
           throw error;
         }
         await sleep(200 * (attempt + 1));
@@ -93,9 +104,14 @@ export class OpenDentalClient {
     throw lastError instanceof Error ? lastError : new OpenDentalClientError("Open Dental request failed");
   }
 
-  private async requestJsonOnce(method: "GET" | "PUT", path: string, body?: unknown): Promise<unknown> {
+  private async requestJsonOnce(
+    method: "GET" | "PUT",
+    path: string,
+    body?: unknown,
+    timeoutMs = this.timeoutMs,
+  ): Promise<unknown> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const headers: Record<string, string> = {
         Authorization: this.authorizationHeader(),

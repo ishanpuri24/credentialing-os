@@ -55,7 +55,7 @@ describe("live Open Dental health and freshness", () => {
       fetchImpl: mockOpenDentalFetch({ seenAuth }),
     });
 
-    const health = await request(app).get("/api/health");
+    const health = await waitForHealth(app, (body) => body.moduleDataStatus?.ucrVsPpo === "LIVE");
     const freshness = await request(app).get("/api/v1/freshness");
     const live = await request(app).get("/api/live/open-dental");
     const eligibility = await request(app).get("/api/pilots/eligibility-precheck");
@@ -64,6 +64,7 @@ describe("live Open Dental health and freshness", () => {
     const ucr = await request(app).get("/api/benchmarking/ucr");
     const profit = await request(app).get("/api/pilots/ppo-profitability");
     const auditorLive = await request(app).get("/api/pilots/ppo-auditor");
+    const optimizer = await request(app).get("/api/pilots/ucr-optimizer");
 
     expect(health.status).toBe(200);
     expect(health.body.origin).toBe("open-dental-live");
@@ -71,6 +72,15 @@ describe("live Open Dental health and freshness", () => {
     expect(health.body.openDentalConfigured).toBe(true);
     expect(health.body.openDentalLive).toBe(true);
     expect(health.body.openDentalCounts).toEqual(COUNTS);
+    expect(health.body.label).toContain("LIVE Open Dental clinics, carriers, plans, fee schedules, and UCR vs PPO fees");
+    expect(health.body.label).not.toContain("warming up");
+    expect(health.body.moduleDataStatus.clinics).toBe("LIVE");
+    expect(health.body.moduleDataStatus.carriers).toBe("LIVE");
+    expect(health.body.moduleDataStatus.plans).toBe("LIVE");
+    expect(health.body.moduleDataStatus.feeSchedules).toBe("LIVE");
+    expect(health.body.moduleDataStatus.fees).toBe("LIVE");
+    expect(health.body.moduleDataStatus.providers).toBe("LIVE");
+    expect(health.body.moduleDataStatus.ucrOptimizer).toBe("LIVE");
     expect(health.body.moduleDataStatus.eligibility).toBe("NOT_LIVE");
     expect(health.body.moduleDataStatus.caqh).toBe("NOT_LIVE");
     expect(health.body.moduleDataStatus.compliance).toBe("NOT_LIVE");
@@ -104,7 +114,81 @@ describe("live Open Dental health and freshness", () => {
     expect(profit.body.dataStatus).toBe("LIVE");
     expect(profit.body.kpis.billedUcr).toBeGreaterThan(0);
     expect(auditorLive.body.dataStatus).toBe("LIVE");
+    expect(optimizer.body.dataStatus).toBe("LIVE");
     expect(seenAuth.every((header) => header === "ODFHIR devkey/custkey")).toBe(true);
+  });
+
+  it("keeps fast modules LIVE when the claimproc aggregate query fails", async () => {
+    const app = createApp({
+      asOf: AS_OF,
+      env: { OD_API_KEY: "devkey/custkey" },
+      fetchImpl: mockOpenDentalFetch({ failClaimproc: true }),
+    });
+
+    const health = await waitForHealth(app, (body) => body.moduleDataStatus?.ucrOptimizer === "LIVE");
+    const optimizer = await request(app).get("/api/pilots/ucr-optimizer");
+    const auditor = await request(app).get("/api/pilots/ppo-auditor");
+    const profit = await request(app).get("/api/pilots/ppo-profitability");
+    const ucr = await request(app).get("/api/benchmarking/ucr");
+    const live = await request(app).get("/api/live/open-dental");
+
+    expect(health.body.moduleDataStatus.clinics).toBe("LIVE");
+    expect(health.body.moduleDataStatus.carriers).toBe("LIVE");
+    expect(health.body.moduleDataStatus.plans).toBe("LIVE");
+    expect(health.body.moduleDataStatus.feeSchedules).toBe("LIVE");
+    expect(health.body.moduleDataStatus.fees).toBe("LIVE");
+    expect(health.body.moduleDataStatus.providers).toBe("LIVE");
+    expect(health.body.moduleDataStatus.ucrVsPpo).toBe("LIVE");
+    expect(health.body.moduleDataStatus.ucrBenchmark).toBe("LIVE");
+    expect(health.body.moduleDataStatus.ucrOptimizer).toBe("LIVE");
+    expect(health.body.moduleDataStatus.ppoAggregates).toBe("NOT_LIVE");
+    expect(health.body.label).toContain("UCR vs PPO fees");
+    expect(health.body.label).not.toContain("warming up");
+    expect(optimizer.body.dataStatus).toBe("LIVE");
+    expect(optimizer.body.rows.length).toBeGreaterThan(0);
+    expect(auditor.body.dataStatus).toBe("LIVE");
+    expect(profit.body.dataStatus).toBe("LIVE");
+    expect(ucr.body.dataStatus).toBe("LIVE");
+    expect(ucr.body.rows.length).toBeGreaterThan(0);
+    expect(live.body.clinics).toHaveLength(10);
+    expect(live.body.feeComparisons.length).toBeGreaterThan(0);
+    expect(live.body.ppoAggregatesLive).toBe(false);
+  });
+
+  it("returns pilot routes immediately while a background Open Dental refresh is in flight", async () => {
+    let release: (() => void) | undefined;
+    const hung = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const app = createApp({
+      asOf: AS_OF,
+      env: { OD_API_KEY: "devkey/custkey" },
+      fetchImpl: async (input, init) => {
+        await hung;
+        return mockOpenDentalFetch()(input, init);
+      },
+    });
+
+    const started = Date.now();
+    const [health, optimizer, auditor, profit, ucr, matrix] = await Promise.all([
+      request(app).get("/api/health"),
+      request(app).get("/api/pilots/ucr-optimizer"),
+      request(app).get("/api/pilots/ppo-auditor"),
+      request(app).get("/api/pilots/ppo-profitability"),
+      request(app).get("/api/benchmarking/ucr"),
+      request(app).get("/api/matrix"),
+    ]);
+    const elapsed = Date.now() - started;
+
+    expect(elapsed).toBeLessThan(200);
+    expect(health.status).toBe(200);
+    expect(optimizer.status).toBe(200);
+    expect(auditor.status).toBe(200);
+    expect(profit.status).toBe(200);
+    expect(ucr.status).toBe(200);
+    expect(matrix.status).toBe(200);
+    expect(health.body.moduleDataStatus.clinics).toBe("NOT_LIVE");
+    release?.();
   });
 
   it("accepts OD_TOKEN and a pre-prefixed ODFHIR key", async () => {
@@ -114,7 +198,7 @@ describe("live Open Dental health and freshness", () => {
       env: { OD_TOKEN: "ODFHIR already/prefixed" },
       fetchImpl: mockOpenDentalFetch({ seenAuth }),
     });
-    const health = await request(app).get("/api/health");
+    const health = await waitForHealth(app, (body) => body.openDentalCounts?.clinics === 10);
     expect(health.body.origin).toBe("open-dental-live");
     expect(health.body.openDentalCounts.clinics).toBe(10);
     expect(seenAuth.every((header) => header === "ODFHIR already/prefixed")).toBe(true);
@@ -130,7 +214,7 @@ describe("live Open Dental health and freshness", () => {
       },
       fetchImpl: mockOpenDentalFetch({ registryStatus: 401 }),
     });
-    const health = await request(app).get("/api/health");
+    const health = await waitForHealth(app, (body) => body.moduleDataStatus?.clinics === "LIVE");
     const live = await request(app).get("/api/live/open-dental");
     expect(health.body.clinicRegistryConfigured).toBe(true);
     expect(health.body.clinicRegistryLive).toBe(false);
@@ -149,7 +233,7 @@ describe("live Open Dental health and freshness", () => {
       },
       fetchImpl: mockOpenDentalFetch({ registryStatus: 200 }),
     });
-    const health = await request(app).get("/api/health");
+    const health = await waitForHealth(app, (body) => body.clinicRegistryLive === true);
     const live = await request(app).get("/api/live/open-dental");
     expect(health.body.clinicRegistryLive).toBe(true);
     expect(live.body.clinics[0].name).toBe("Canonical Riverpark");
@@ -176,7 +260,9 @@ describe("dashboard NOT LIVE badges", () => {
   });
 });
 
-function mockOpenDentalFetch(options: { seenAuth?: string[]; registryStatus?: number } = {}) {
+function mockOpenDentalFetch(
+  options: { seenAuth?: string[]; registryStatus?: number; failClaimproc?: boolean } = {},
+) {
   return async (input: string | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const headers = new Headers(init?.headers);
@@ -200,8 +286,32 @@ function mockOpenDentalFetch(options: { seenAuth?: string[]; registryStatus?: nu
 
     const body = typeof init?.body === "string" ? (JSON.parse(init.body) as { SqlCommand?: string }) : {};
     const sql = body.SqlCommand ?? "";
+    if (options.failClaimproc && sql.toLowerCase().includes("from claimproc")) {
+      return jsonResponse({ error: "aggregate timeout" }, 504);
+    }
     return jsonResponse(rowsForSql(sql));
   };
+}
+
+async function waitForHealth(
+  app: ReturnType<typeof createApp>,
+  predicate: (body: {
+    origin?: string;
+    clinicRegistryLive?: boolean;
+    openDentalCounts?: { clinics?: number };
+    moduleDataStatus?: Record<string, string>;
+  }) => boolean,
+) {
+  const deadline = Date.now() + 2000;
+  let last = await request(app).get("/api/health");
+  while (Date.now() < deadline) {
+    if (predicate(last.body)) return last;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 15);
+    });
+    last = await request(app).get("/api/health");
+  }
+  throw new Error(`Timed out waiting for live Open Dental health: ${JSON.stringify(last.body)}`);
 }
 
 function rowsForSql(sql: string): Record<string, unknown>[] {

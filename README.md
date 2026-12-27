@@ -66,7 +66,7 @@ PHI columns (patient name, DOB, SSN, phone, email, and similar) are stripped on 
 | GET | `/api/pilots/payer-outreach` | Renewal outreach queue (`state`, `stage`, `daysOut`) |
 | POST | `/api/pilots/payer-outreach/generate` | Generate prioritized outreach drafts for approval |
 
-When Open Dental is live, `/api/health` reports `origin: "open-dental-live"` and `synthetic: false`. Modules that are not yet wired stay `dataStatus: "NOT_LIVE"`. When Open Dental is unconfigured, payloads are labeled `NOT LIVE` and fixture dollars are never presented as live.
+When Open Dental is live, `/api/health` reports `origin: "open-dental-live"` and `synthetic: false`. Fast metadata modules flip to `LIVE` as soon as their bounded queries finish; a slow or failing `claimproc` aggregate does not block clinics, carriers, plans, fee schedules, fees, providers, UCR vs PPO, UCR benchmark, or UCR optimizer. HTTP handlers always read the in-memory snapshot cache and never wait on an Open Dental refresh. Modules that are not yet wired stay `dataStatus: "NOT_LIVE"`. When Open Dental is unconfigured, payloads are labeled `NOT LIVE` and fixture dollars are never presented as live.
 
 ## Environment variables
 
