@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clove Dental · Payer & Credentialing OS</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,700&family=Source+Sans+3:wght@400;560;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="banner" id="banner">Loading synthetic demo status…</div>
+    <header class="top">
+      <div>
+        <p class="eyebrow">Clove Dental · Wave 1</p>
+        <h1>Payer & Credentialing OS</h1>
+        <p class="lede">Provider × location × payer matrix, renewals, UCR benchmarking, and California renegotiation packets.</p>
+      </div>
+      <div class="asof" id="asof"></div>
+    </header>
+
+    <nav class="tabs" aria-label="Dashboard sections">
+      <button class="tab active" data-tab="overview">Overview</button>
+      <button class="tab" data-tab="matrix">SLA Matrix</button>
+      <button class="tab" data-tab="reconcile">Reconciliation</button>
+      <button class="tab" data-tab="followups">Follow-ups</button>
+      <button class="tab" data-tab="renewals">Renewals</button>
+      <button class="tab" data-tab="ucr">UCR Benchmark</button>
+      <button class="tab" data-tab="packet">CA Packet</button>
+    </nav>
+
+    <main>
+      <section id="overview" class="panel active"></section>
+      <section id="matrix" class="panel"></section>
+      <section id="reconcile" class="panel"></section>
+      <section id="followups" class="panel"></section>
+      <section id="renewals" class="panel"></section>
+      <section id="ucr" class="panel"></section>
+      <section id="packet" class="panel"></section>
+    </main>
+
+    <footer>
+      Credentialing OS consumes Compliance OS license/DEA feeds and does not replace Compliance OS ownership.
+      All built-in records are synthetic demo data.
+    </footer>
+    <script src="/app.js" type="module"></script>
+  </body>
+</html>

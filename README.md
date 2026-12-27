@@ -1,1 +1,94 @@
-# credentialing-os
+# Clove Dental Payer & Credentialing OS
+
+Standalone, production-ready engine for Clove Dental payer operations. Wave 1 covers the live credentialing matrix, continuous renewals, UCR fee benchmarking, and California renegotiation packets. The service is designed to scale from 10 clinics today to 100 clinics in 2027 and 1,000+ clinics after that.
+
+**All built-in fixtures, tests, and the default dashboard run on clearly labeled synthetic demo data.** This repository contains no PHI, no real patient data, no real provider NPIs/emails/credentials, and no secrets.
+
+## Architecture
+
+```
+src/engines/     Domain engines (SLA aging, reconciliation, renewals, UCR, packets)
+src/adapters/    CSV / JSON / sheet-row ingestion + Compliance OS feed adapter
+src/api + app    Express HTTP API
+src/fixtures/    Synthetic demo dataset
+src/data/        Store that loads live files or synthetic demo data
+public/          Responsive operations dashboard
+tests/           Vitest unit + API coverage
+```
+
+One Railway-deployable Node service binds to `process.env.PORT || 3000` and exposes `GET /api/health`.
+
+Credentialing OS **consumes** Compliance OS license/DEA/malpractice feeds. Compliance OS remains the system of record for those credentials.
+
+## Wave 1 pillars
+
+1. **Provider × Location × Payer matrix** — Insurance Grid + Enrollment Tracker normalization, SLA aging (green &lt; 45, yellow 45–75, red &gt; 75), median time-to-effective vs a 75-day target, 14-day follow-up queue, tracker-vs-grid reconciliation.
+2. **Renewal tracker** — 120-day CAQH re-attestation (reminder 15 days prior, missing CAQH ID flags), state licenses, DEA, malpractice, payer recredentialing / SKYGEN / United Concordia notices, EXPIRED / 30 / 60 / 90 tiers.
+3. **UCR vs contracted benchmarking** — PPO, HMO, Denti-Cal, Legion/Federal, Specialist; % of UCR, dollar variance, +5% / +10% / UCR-percentile uplift, missing/incorrect fee flags.
+4. **State renegotiation packets** — California first; anniversary calendar (30/60-day), negotiation status, redlines, UCR gaps, prioritized CDT targets; JSON + Markdown.
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Liveness, origin, synthetic label |
+| GET | `/api/matrix` | Matrix + SLA KPIs (`office`, `payer`, `provider`, `slaBand`) |
+| GET | `/api/matrix/reconcile` | Tracker vs grid discrepancies |
+| GET | `/api/matrix/follow-ups` | 14-day follow-up queue |
+| GET | `/api/renewals` | CAQH / license / DEA / malpractice / payer renewals |
+| GET | `/api/benchmarking/ucr` | UCR benchmark (`state`) |
+| GET | `/api/renegotiation/packets/:state` | Packet JSON (`?format=markdown` for export) |
+
+When no live source is configured, every payload includes `synthetic: true` and a synthetic demo label.
+
+## Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | HTTP port (default `3000`) |
+| `NODE_ENV` | Runtime environment |
+| `INSURANCE_GRID_PATH` | Optional live Insurance Grid CSV or JSON |
+| `ENROLLMENT_TRACKER_PATH` | Optional live Enrollment Tracker CSV or JSON |
+| `COMPLIANCE_OS_FEED_PATH` | Optional Compliance OS JSON feed |
+| `FEE_SCHEDULE_PATH` | Optional contracted fee JSON |
+| `UCR_SCHEDULE_PATH` | Optional UCR JSON |
+
+Live mode requires **both** `INSURANCE_GRID_PATH` and `ENROLLMENT_TRACKER_PATH`. Otherwise the app serves synthetic demo data.
+
+Copy `.env.example` for local names only. Never commit real credentials or PHI.
+
+## Local development
+
+Requires Node 20+.
+
+```bash
+npm ci
+npm run dev
+```
+
+Open [http://localhost:3000](http://localhost:3000).
+
+```bash
+npm run typecheck
+npm run lint
+npm run build
+npm test
+npm start
+```
+
+## Railway deployment
+
+1. Create a Railway service from this repository.
+2. Railway Nixpacks installs Node, runs `npm ci && npm run build`, and starts `npm start`.
+3. Set `PORT` automatically; the process binds `0.0.0.0`.
+4. Health check path: `/api/health`.
+5. Leave live path variables unset to demo on synthetic data, or mount/export live files and set the path variables above.
+
+`railway.json` is included with the health check and start command.
+
+## Security & hygiene
+
+- Synthetic NPIs use `SYN-NPI-*`.
+- Synthetic emails use `@synthetic.clove.example`.
+- Synthetic licenses / DEA / CAQH IDs use `SYN-*` prefixes.
+- CI runs typecheck, lint, build, and the full Vitest suite on every push and pull request.
