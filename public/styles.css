@@ -164,6 +164,24 @@ footer { color: var(--muted); padding: 0 0 2rem; font-size: 0.9rem; }
 .queue-item h3 { font-size: 1rem; }
 .queue-item ul { margin: 0.35rem 0 0 1.1rem; color: var(--muted); }
 
+.draft-card { margin-top: 0.9rem; }
+.draft-card textarea {
+  width: 100%;
+  min-height: 240px;
+  font: inherit;
+  margin: 0.4rem 0;
+}
+.draft-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.45rem 0 0.8rem; }
+.copy-btn {
+  border: 1px solid var(--line);
+  background: var(--clove-dark);
+  color: white;
+  border-radius: 999px;
+  padding: 0.4rem 0.85rem;
+  cursor: pointer;
+  font: inherit;
+}
+
 @media (max-width: 720px) {
   .top { flex-direction: column; }
   .asof { text-align: left; padding-top: 0; }

@@ -3,6 +3,7 @@ import { buildSyntheticDemo, SYNTHETIC_LABEL } from "../src/fixtures/synthetic-d
 import { buildWave2SyntheticDemo, WAVE2_SYNTHETIC_LABEL } from "../src/fixtures/wave2-demo.js";
 import { buildUcrOptimizerDemo, UCR_OPTIMIZER_SYNTHETIC_LABEL } from "../src/fixtures/ucr-optimizer-demo.js";
 import { buildPpoProfitabilityDemo, PPO_PROFIT_SYNTHETIC_LABEL } from "../src/fixtures/ppo-profitability-demo.js";
+import { buildPayerOutreachDemo, PAYER_OUTREACH_SYNTHETIC_LABEL } from "../src/fixtures/payer-outreach-demo.js";
 import { AS_OF } from "./helpers.js";
 
 describe("synthetic data hygiene", () => {
@@ -59,5 +60,14 @@ describe("synthetic data hygiene", () => {
     expect(blob).not.toMatch(/\b\d{10}\b/);
     expect(blob).not.toMatch(/patientName|dateOfBirth|"ssn"|patient name/i);
     expect(profit.plans.every((plan) => Number.isInteger(plan.activePatientVolume))).toBe(true);
+  });
+
+  it("keeps payer outreach fixtures synthetic and free of patient identifiers", () => {
+    const outreach = buildPayerOutreachDemo(AS_OF);
+    const blob = JSON.stringify(outreach);
+    expect(PAYER_OUTREACH_SYNTHETIC_LABEL).toContain("SYNTHETIC DEMO DATA");
+    expect(blob).not.toMatch(/\b\d{10}\b/);
+    expect(blob).not.toMatch(/patientName|dateOfBirth|"ssn"|patient name/i);
+    expect(outreach.contracts.every((row) => row.pocContact.endsWith("@synthetic.clove.example"))).toBe(true);
   });
 });

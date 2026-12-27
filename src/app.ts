@@ -5,6 +5,7 @@ import { adaptEligibilityJson } from "./adapters/open-dental.js";
 import { adaptEobEraJson } from "./adapters/eob-era.js";
 import { adaptUcrOptimizerJson } from "./adapters/ucr-optimizer.js";
 import { adaptPpoProfitJson } from "./adapters/ppo-profitability.js";
+import { adaptPayerOutreachPayload } from "./adapters/payer-outreach.js";
 import {
   benchmarkingPayload,
   credentialingWatchPayload,
@@ -20,6 +21,7 @@ import {
   renewalsPayload,
   ucrOptimizerPayload,
   ppoProfitabilityPayload,
+  payerOutreachPayload,
   type StoreOptions,
 } from "./data/store.js";
 import { payloadContainsPhi } from "./phi.js";
@@ -310,6 +312,61 @@ export function createApp(options: CreateAppOptions = {}): Express {
     );
     res.json({
       ...payload,
+      strippedPhiColumns: adapted.strippedPhiColumns,
+      issues: adapted.issues,
+    });
+  });
+
+  app.get("/api/pilots/payer-outreach", (req: Request, res: Response) => {
+    const filters: { state?: string; stage?: string; daysOut?: number } = {};
+    const state = queryString(req.query.state);
+    const stage = queryString(req.query.stage);
+    const daysOut = queryNumber(req.query.daysOut);
+    if (state) filters.state = state;
+    if (stage) filters.stage = stage;
+    if (daysOut != null) filters.daysOut = daysOut;
+    res.json(payerOutreachPayload(snapshot(), filters));
+  });
+
+  app.post("/api/pilots/payer-outreach/generate", (req: Request, res: Response) => {
+    const body: unknown = req.body;
+    const phiColumns = payloadContainsPhi(body);
+    if (phiColumns.length > 0) {
+      res.status(400).json({
+        error: "Payload contains PHI columns and was rejected",
+        rejectedPhiColumns: phiColumns,
+        synthetic: true,
+      });
+      return;
+    }
+    if (!isRecord(body) || (!Array.isArray(body.contracts) && !Array.isArray(body.rows))) {
+      res.status(400).json({ error: "Generate payload must include a payer contract list", synthetic: true });
+      return;
+    }
+    const adapted = adaptPayerOutreachPayload(body, { rejectPhi: true });
+    if (adapted.rejected) {
+      res.status(400).json({
+        error: "Payload contains PHI columns and was rejected",
+        rejectedPhiColumns: adapted.strippedPhiColumns,
+        synthetic: true,
+      });
+      return;
+    }
+    const state = queryString(body.state);
+    const stage = queryString(body.stage);
+    const daysOut = queryNumber(body.daysOut);
+    const payload = payerOutreachPayload(
+      snapshot(),
+      {
+        ...(state ? { state } : {}),
+        ...(stage ? { stage } : {}),
+        ...(daysOut != null ? { daysOut } : {}),
+      },
+      { contracts: adapted.contracts, gaps: adapted.gaps },
+    );
+    res.json({
+      ...payload,
+      autoSend: false,
       strippedPhiColumns: adapted.strippedPhiColumns,
       issues: adapted.issues,
     });

@@ -36,6 +36,7 @@ Default cohort: **Riverpark, Camarillo, Oxnard, Encino** (`PPO_PILOT_OFFICES` ov
 3. **Next-Day Insurance Eligibility & Unused-Benefits Pre-Check** — Open Dental adapter keyed by `apptToken` / `chartToken` only; lapsed/unverified front-desk queue; `$500+` unused-benefits conversion list. No patient-facing sends.
 4. **Annual UCR & Top-25 CDT Fee-Schedule Optimizer** — 10-office zip-percentile and PPO-ceiling benchmarks; safe 3–5% pure-margin lift recommendations with Hold flags above the local guardrail. Read-only.
 5. **PPO Plan Profitability & Drop-Candidate Simulator** — ranks PPO plans by write-off %, net $/chair-hour, and aggregate volume; classifies DROP_CANDIDATE / RENEGOTIATE_FIRST / RETAIN; models 35% and 50% attrition. Read-only. No patient-facing sends.
+6. **Automated Payer Renewal Outreach Engine** — flags 90/60/30/14-day renewal windows and stalled >14-day negotiations, then generates approval-ready outreach drafts. Never auto-sends external email.
 
 PHI columns (patient name, DOB, SSN, phone, email, and similar) are stripped on ingest and rejected on pilot POST endpoints. Values are never logged or returned.
 
@@ -60,6 +61,8 @@ PHI columns (patient name, DOB, SSN, phone, email, and similar) are stripped on 
 | POST | `/api/pilots/ucr-optimizer/simulate` | Read-only what-if lift simulation |
 | GET | `/api/pilots/ppo-profitability` | PPO profitability ranking (`office`, `tier`, `attritionPct`) |
 | POST | `/api/pilots/ppo-profitability/simulate` | Read-only drop/attrition what-if simulation |
+| GET | `/api/pilots/payer-outreach` | Renewal outreach queue (`state`, `stage`, `daysOut`) |
+| POST | `/api/pilots/payer-outreach/generate` | Generate prioritized outreach drafts for approval |
 
 When no live source is configured, every payload includes `synthetic: true` and a synthetic demo label.
 

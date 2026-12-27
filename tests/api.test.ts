@@ -52,6 +52,7 @@ describe("HTTP API", () => {
     expect(response.text).toContain("Next-Day Eligibility Pre-Check (4-Office Pilot)");
     expect(response.text).toContain("Annual UCR & Top-25 CDT Optimizer (10 Offices)");
     expect(response.text).toContain("PPO Profitability & Drop Simulator (10 Offices)");
+    expect(response.text).toContain("Payer Renewal Outreach Queue");
   });
 
   it("serves Wave 2 PPO auditor filters and compare", async () => {
@@ -312,6 +313,67 @@ describe("HTTP API", () => {
             email: "redact@example.invalid",
           },
         ],
+      });
+    expect(rejected.status).toBe(400);
+    expect(JSON.stringify(rejected.body)).not.toContain("REDACT-ME");
+    expect(JSON.stringify(rejected.body)).not.toContain("redact@example.invalid");
+  });
+
+  it("serves payer outreach drafts and rejects PHI generate payloads", async () => {
+    const all = await request(app).get("/api/pilots/payer-outreach");
+    const california = await request(app).get("/api/pilots/payer-outreach").query({ state: "CA" });
+    const urgent = await request(app).get("/api/pilots/payer-outreach").query({ stage: "URGENT_30D" });
+    const soon = await request(app).get("/api/pilots/payer-outreach").query({ daysOut: 30 });
+
+    expect(all.status).toBe(200);
+    expect(all.body.synthetic).toBe(true);
+    expect(all.body.autoSend).toBe(false);
+    expect(all.body.kpis.window90).toBeGreaterThan(0);
+    expect(all.body.kpis.window60).toBeGreaterThan(0);
+    expect(all.body.kpis.window30).toBeGreaterThan(0);
+    expect(all.body.kpis.window14).toBeGreaterThan(0);
+    expect(all.body.kpis.stalled).toBeGreaterThan(0);
+    expect(all.body.items.every((item: { drafts: unknown[] }) => item.drafts.length === 3)).toBe(true);
+    expect(california.body.items.every((item: { state: string }) => item.state === "CA")).toBe(true);
+    expect(urgent.body.items.every((item: { stage: string }) => item.stage === "URGENT_30D")).toBe(true);
+    expect(soon.body.items.every((item: { daysUntilRenewal: number }) => item.daysUntilRenewal <= 30)).toBe(true);
+    expect(JSON.stringify(all.body)).not.toMatch(/patientName|"dob"|ssn/i);
+
+    const generated = await request(app)
+      .post("/api/pilots/payer-outreach/generate")
+      .send({
+        contracts: [
+          {
+            state: "CA",
+            payer: "Delta Dental",
+            planName: "Delta PPO",
+            anniversaryDate: "2026-07-08",
+            negotiationStatus: "Prep packet",
+            lastPayerReplyDate: "2026-06-10",
+            pocRole: "Payer Network Contracting Lead",
+            pocContact: "poc-delta@synthetic.clove.example",
+          },
+        ],
+        gaps: [{ payer: "Delta Dental", cdtCode: "D2740", pctOfUcr: 72, contractedFee: 1066, ucrFee: 1480 }],
+      });
+    expect(generated.status).toBe(200);
+    expect(generated.body.autoSend).toBe(false);
+    expect(generated.body.items[0].drafts[0].body).toContain("D2740");
+    expect(generated.body.items[0].drafts[0].status).toBe("DRAFT_PENDING_APPROVAL");
+
+    const rejected = await request(app)
+      .post("/api/pilots/payer-outreach/generate")
+      .send({
+        contracts: [
+          {
+            state: "CA",
+            payer: "MetLife",
+            anniversaryDate: "2026-07-20",
+            patientName: "REDACT-ME",
+            email: "redact@example.invalid",
+          },
+        ],
+        gaps: [],
       });
     expect(rejected.status).toBe(400);
     expect(JSON.stringify(rejected.body)).not.toContain("REDACT-ME");

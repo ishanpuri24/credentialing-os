@@ -88,6 +88,8 @@ export function payloadContainsPhi(payload: unknown): string[] {
     payload.benchmarks,
     payload.inputs,
     payload.plans,
+    payload.contracts,
+    payload.gaps,
   ];
   const columns = new Set<string>(findPhiColumns(payload));
   for (const group of nested) {

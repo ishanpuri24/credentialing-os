@@ -11,6 +11,7 @@ const state = {
   eligibility: null,
   optimizer: null,
   profit: null,
+  outreach: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -25,7 +26,7 @@ document.querySelectorAll(".tab").forEach((button) => {
 });
 
 async function load() {
-  const [health, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility, optimizer, profit] = await Promise.all([
+  const [health, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility, optimizer, profit, outreach] = await Promise.all([
     get("/api/health"),
     get("/api/matrix"),
     get("/api/matrix/reconcile"),
@@ -39,6 +40,7 @@ async function load() {
     get("/api/pilots/eligibility-precheck"),
     get("/api/pilots/ucr-optimizer"),
     get("/api/pilots/ppo-profitability"),
+    get("/api/pilots/payer-outreach"),
   ]);
 
   $("banner").textContent = health.label;
@@ -55,6 +57,7 @@ async function load() {
   state.eligibility = eligibility;
   state.optimizer = optimizer;
   state.profit = profit;
+  state.outreach = outreach;
   renderAll();
 }
 
@@ -77,6 +80,7 @@ function renderAll() {
   renderEligibility();
   renderOptimizer();
   renderProfit();
+  renderOutreach();
 }
 
 function kpi(label, value) {
@@ -112,6 +116,7 @@ function renderOverview() {
       <p>Credentialing watch production-stall risks: <strong>${state.watchSummary.counts.productionStallRisks}</strong>. Next-day eligibility checks: <strong>${state.eligibility.kpis.totalChecks}</strong> with <strong>${state.eligibility.kpis.unusedBenefits500}</strong> unused-benefit opportunities at $${state.eligibility.minRemaining}+.</p>
       <p>10-office UCR optimizer estimated annual pure-margin lift: <strong>${money(state.optimizer.kpis.annualMarginLift)}</strong> at a ${state.optimizer.targetLiftPct}% target.</p>
       <p>PPO drop-candidate plans: <strong>${state.profit.kpis.dropCandidates}</strong>. Conservative 35% attrition net annual impact: <strong>${money(state.profit.kpis.conservativeNetGain)}</strong>.</p>
+      <p>Payer outreach drafts pending approval: <strong>${state.outreach.kpis.drafts}</strong> across <strong>${state.outreach.kpis.triggered}</strong> triggered contracts. Nothing is auto-sent.</p>
     </div>
   `;
 }
@@ -627,6 +632,95 @@ function table(headers, rows) {
 
 function unique(values) {
   return [...new Set(values)].sort();
+}
+
+function renderOutreach() {
+  const o = state.outreach;
+  $("outreach").innerHTML = `
+    <p class="demo-label">${escapeHtml(o.label)}</p>
+    <div class="kpis">
+      ${kpi("Triggered", o.kpis.triggered)}
+      ${kpi("90-day", o.kpis.window90)}
+      ${kpi("60-day", o.kpis.window60)}
+      ${kpi("30-day", o.kpis.window30)}
+      ${kpi("14-day", o.kpis.window14)}
+      ${kpi("Stalled", o.kpis.stalled)}
+      ${kpi("Drafts", o.kpis.drafts)}
+    </div>
+    <div class="card">
+      <h2>Payer Renewal Outreach Queue</h2>
+      <p>Internal draft queue only. Sequences are ready for approval and are never auto-sent from this application.</p>
+      ${table(
+        ["Rank", "State", "Payer", "Plan", "Anniversary", "Days", "Window", "Stage", "Stalled", "POC"],
+        o.items.map((item) => [
+          item.rank,
+          item.state,
+          item.payer,
+          item.planName,
+          item.anniversaryDate,
+          item.daysUntilRenewal,
+          item.windowDays ?? "—",
+          item.stage,
+          item.stalled ? "yes" : "no",
+          `${item.pocRole} · ${item.pocContact}`,
+        ]),
+      )}
+    </div>
+    ${o.items
+      .map(
+        (item) => `
+        <div class="card">
+          <h2>${item.payer} · ${item.planName} · ${item.stage}</h2>
+          <p>${item.packetSummary} Packet: <a href="${item.packetPath}">${item.packetPath}</a></p>
+          <p>UCR gap ${item.contractedVsUcrGapPct == null ? "pending packet stats" : `${item.contractedVsUcrGapPct}%`} · target lift ${item.targetLiftPct}% · top CDT ${item.topUnderpaidCdt.join(", ") || "see packet"}</p>
+          <div class="draft-actions">
+            <button type="button" class="copy-btn" data-export="${item.rank}">Export drafts</button>
+          </div>
+          ${item.drafts
+            .map(
+              (draft, index) => `
+              <article class="draft-card">
+                <h3>${draft.kind} · ${draft.status}</h3>
+                <p><strong>${escapeHtml(draft.subject)}</strong></p>
+                <textarea readonly id="draft-${item.rank}-${index}">${escapeHtml(draft.body)}</textarea>
+                <div class="draft-actions">
+                  <button type="button" class="copy-btn" data-copy="draft-${item.rank}-${index}">Copy draft</button>
+                </div>
+              </article>`,
+            )
+            .join("")}
+        </div>`,
+      )
+      .join("")}
+  `;
+  document.querySelectorAll("[data-export]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const item = o.items.find((row) => String(row.rank) === button.dataset.export);
+      if (!item) return;
+      const text = item.drafts.map((draft) => `${draft.subject}\n\n${draft.body}`).join("\n\n-----\n\n");
+      const blob = new Blob([text], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${item.payer.replace(/\s+/g, "-").toLowerCase()}-outreach-drafts.txt`;
+      link.click();
+      URL.revokeObjectURL(url);
+      button.textContent = "Exported";
+    });
+  });
+  document.querySelectorAll("[data-copy]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const field = $(button.dataset.copy);
+      if (!field) return;
+      try {
+        await navigator.clipboard.writeText(field.value);
+        button.textContent = "Copied";
+      } catch {
+        field.select();
+        button.textContent = "Select and copy";
+      }
+    });
+  });
 }
 
 function money(value) {

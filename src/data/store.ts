@@ -34,6 +34,8 @@ import {
 import { UCR_OPTIMIZER_SYNTHETIC_LABEL, buildUcrOptimizerDemo } from "../fixtures/ucr-optimizer-demo.js";
 import { PPO_PROFIT_SYNTHETIC_LABEL, buildPpoProfitabilityDemo } from "../fixtures/ppo-profitability-demo.js";
 import { simulatePpoProfitability } from "../engines/ppo-profitability-simulator.js";
+import { PAYER_OUTREACH_SYNTHETIC_LABEL, buildPayerOutreachDemo } from "../fixtures/payer-outreach-demo.js";
+import { buildPayerOutreachQueue } from "../engines/payer-renewal-outreach.js";
 import type {
   BenchmarkingResponse,
   CaqhRecord,
@@ -56,6 +58,9 @@ import type {
   UcrOptimizerResponse,
   PpoProfitPlanInput,
   PpoProfitabilityResponse,
+  PayerContractRenewal,
+  PayerOutreachResponse,
+  UcrGapStat,
   ReconciliationReport,
   RenegotiationPacket,
   RenewalsResponse,
@@ -100,6 +105,9 @@ export interface StoreSnapshot {
   profitPlans: PpoProfitPlanInput[];
   profitOffices: string[];
   profitLabel: string;
+  outreachContracts: PayerContractRenewal[];
+  outreachGaps: UcrGapStat[];
+  outreachLabel: string;
   openDentalConfigured: boolean;
 }
 
@@ -169,6 +177,7 @@ export function loadSyntheticStore(asOf: string, env: NodeJS.ProcessEnv = proces
     auditorLabel: WAVE2_SYNTHETIC_LABEL,
     ...optimizerSnapshot(),
     ...profitSnapshot(),
+    ...outreachSnapshot(asOf, demo.ucr, demo.contracted),
     openDentalConfigured: isOpenDentalConfigured(env),
   };
 }
@@ -229,7 +238,36 @@ function loadLiveStore(
     auditorLabel: env.EOB_ERA_PATH ? "Live de-identified EOB/ERA feed" : WAVE2_SYNTHETIC_LABEL,
     ...optimizerSnapshot(),
     ...profitSnapshot(),
+    ...outreachSnapshot(asOf, ucr, contracted),
     openDentalConfigured: openDental.configured,
+  };
+}
+
+function outreachSnapshot(
+  asOf: string,
+  ucr: StoreSnapshot["ucr"],
+  contracted: StoreSnapshot["contracted"],
+): Pick<StoreSnapshot, "outreachContracts" | "outreachGaps" | "outreachLabel"> {
+  const demo = buildPayerOutreachDemo(asOf);
+  const gaps = benchmarkFees(ucr, contracted).map((row) => ({
+    payer: row.payer,
+    cdtCode: row.cdtCode,
+    pctOfUcr: row.pctOfUcr,
+    contractedFee: row.contractedFee,
+    ucrFee: row.ucrFee,
+  }));
+  for (const payer of ["Aetna", "Humana"]) {
+    if (gaps.some((gap) => gap.payer === payer)) continue;
+    gaps.push(
+      { payer, cdtCode: "D2740", pctOfUcr: 74, contractedFee: 1095, ucrFee: 1480 },
+      { payer, cdtCode: "D1110", pctOfUcr: 77, contractedFee: 114, ucrFee: 148 },
+      { payer, cdtCode: "D4341", pctOfUcr: 73, contractedFee: 228, ucrFee: 312 },
+    );
+  }
+  return {
+    outreachContracts: demo.contracts,
+    outreachGaps: gaps,
+    outreachLabel: PAYER_OUTREACH_SYNTHETIC_LABEL,
   };
 }
 
@@ -608,6 +646,31 @@ export function ppoProfitabilityPayload(
     origin: plans ? store.origin : "synthetic-demo",
     synthetic: plans ? store.synthetic : true,
     label: plans ? store.label : store.profitLabel,
+    asOf: store.asOf,
+    strippedPhiColumns: [],
+    issues: [],
+    ...result,
+  };
+}
+
+export function payerOutreachPayload(
+  store: StoreSnapshot,
+  filters: { state?: string; stage?: string; daysOut?: number } = {},
+  overrides?: { contracts: PayerContractRenewal[]; gaps: UcrGapStat[] },
+): PayerOutreachResponse {
+  const result = buildPayerOutreachQueue({
+    asOf: store.asOf,
+    contracts: overrides?.contracts ?? store.outreachContracts,
+    gaps: overrides?.gaps ?? store.outreachGaps,
+    clinicCount: 10,
+    ...(filters.state ? { state: filters.state } : {}),
+    ...(filters.stage ? { stage: filters.stage } : {}),
+    ...(filters.daysOut != null ? { daysOut: filters.daysOut } : {}),
+  });
+  return {
+    origin: overrides ? store.origin : "synthetic-demo",
+    synthetic: overrides ? store.synthetic : true,
+    label: overrides ? store.label : store.outreachLabel,
     asOf: store.asOf,
     strippedPhiColumns: [],
     issues: [],

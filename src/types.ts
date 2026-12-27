@@ -876,3 +876,81 @@ export interface PpoProfitabilityResponse extends PpoProfitabilityResult {
   strippedPhiColumns: string[];
   issues: ParseIssue[];
 }
+
+export type OutreachStage = "INITIAL_90D" | "FOLLOWUP_60D" | "URGENT_30D" | "STALLED_NUDGE";
+
+export type OutreachDraftKind = "initial" | "followup-14d" | "escalation-30d";
+
+export interface PayerContractRenewal {
+  state: string;
+  payer: string;
+  planName: string;
+  anniversaryDate: string;
+  negotiationStatus: string;
+  lastPayerReplyDate: string | null;
+  pocRole: string;
+  pocContact: string;
+}
+
+export interface UcrGapStat {
+  payer: string;
+  cdtCode: string;
+  pctOfUcr: number | null;
+  contractedFee: number | null;
+  ucrFee: number | null;
+}
+
+export interface OutreachDraft {
+  kind: OutreachDraftKind;
+  stage: OutreachStage;
+  payer: string;
+  state: string;
+  subject: string;
+  body: string;
+  status: "DRAFT_PENDING_APPROVAL";
+}
+
+export interface PayerOutreachItem {
+  rank: number;
+  payer: string;
+  state: string;
+  planName: string;
+  anniversaryDate: string;
+  daysUntilRenewal: number;
+  windowDays: 90 | 60 | 30 | 14 | null;
+  stage: OutreachStage;
+  stalled: boolean;
+  daysSincePayerReply: number | null;
+  pocRole: string;
+  pocContact: string;
+  targetLiftPct: number;
+  contractedVsUcrGapPct: number | null;
+  topUnderpaidCdt: string[];
+  packetPath: string;
+  packetSummary: string;
+  drafts: OutreachDraft[];
+}
+
+export interface PayerOutreachResult {
+  clinicCount: number;
+  autoSend: false;
+  kpis: {
+    triggered: number;
+    window90: number;
+    window60: number;
+    window30: number;
+    window14: number;
+    stalled: number;
+    drafts: number;
+  };
+  items: PayerOutreachItem[];
+}
+
+export interface PayerOutreachResponse extends PayerOutreachResult {
+  origin: DataOrigin;
+  synthetic: boolean;
+  label: string;
+  asOf: string;
+  strippedPhiColumns: string[];
+  issues: ParseIssue[];
+}
