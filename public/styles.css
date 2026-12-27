@@ -99,7 +99,7 @@ h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); }
 
 .kpi { padding: 0.9rem 1rem; }
 .kpi span { display: block; color: var(--muted); font-size: 0.82rem; }
-.kpi strong { font-size: 1.45rem; }
+.kpi strong { font-size: 1.45rem; word-break: break-word; }
 
 .card { padding: 1rem; margin-bottom: 1rem; overflow: auto; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.8rem; }
@@ -146,6 +146,41 @@ pre.packet {
 }
 
 footer { color: var(--muted); padding: 0 0 2rem; font-size: 0.9rem; }
+
+.demo-label {
+  background: #3b2a12;
+  color: #f8e7c4;
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.82rem;
+  margin: 0 0 0.8rem;
+}
+
+.queue-item {
+  border-top: 1px solid var(--line);
+  padding: 0.7rem 0;
+}
+.queue-item h3 { font-size: 1rem; }
+.queue-item ul { margin: 0.35rem 0 0 1.1rem; color: var(--muted); }
+
+.draft-card { margin-top: 0.9rem; }
+.draft-card textarea {
+  width: 100%;
+  min-height: 240px;
+  font: inherit;
+  margin: 0.4rem 0;
+}
+.draft-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.45rem 0 0.8rem; }
+.copy-btn {
+  border: 1px solid var(--line);
+  background: var(--clove-dark);
+  color: white;
+  border-radius: 999px;
+  padding: 0.4rem 0.85rem;
+  cursor: pointer;
+  font: inherit;
+}
 
 @media (max-width: 720px) {
   .top { flex-direction: column; }
