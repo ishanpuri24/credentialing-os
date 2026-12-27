@@ -20,6 +20,7 @@ import {
 } from "../engines/credentialing-watch.js";
 import { DEFAULT_UNUSED_BENEFITS_THRESHOLD, nextDayIso, runEligibilityPrecheck } from "../engines/eligibility-precheck.js";
 import { auditPpoUnderpayments, resolvePilotOffices } from "../engines/ppo-underpayment-auditor.js";
+import { buildOptimizerRows, optimizeUcrFees } from "../engines/ucr-fee-optimizer.js";
 import { reconcileTrackerVsGrid } from "../engines/reconciliation.js";
 import { buildRenegotiationPacket } from "../engines/renegotiation.js";
 import { buildRenewalTracker } from "../engines/renewals.js";
@@ -30,6 +31,7 @@ import {
   buildPpoFeeScheduleFromContracted,
   buildWave2SyntheticDemo,
 } from "../fixtures/wave2-demo.js";
+import { UCR_OPTIMIZER_SYNTHETIC_LABEL, buildUcrOptimizerDemo } from "../fixtures/ucr-optimizer-demo.js";
 import type {
   BenchmarkingResponse,
   CaqhRecord,
@@ -48,6 +50,8 @@ import type {
   PayerRecredentialingNotice,
   PpoAuditorResponse,
   PpoFeeScheduleRow,
+  UcrOptimizerInputRow,
+  UcrOptimizerResponse,
   ReconciliationReport,
   RenegotiationPacket,
   RenewalsResponse,
@@ -86,6 +90,9 @@ export interface StoreSnapshot {
   auditorOrigin: DataOrigin;
   auditorSynthetic: boolean;
   auditorLabel: string;
+  optimizerRows: UcrOptimizerInputRow[];
+  optimizerOffices: string[];
+  optimizerLabel: string;
   openDentalConfigured: boolean;
 }
 
@@ -153,6 +160,7 @@ export function loadSyntheticStore(asOf: string, env: NodeJS.ProcessEnv = proces
     auditorOrigin: "synthetic-demo",
     auditorSynthetic: true,
     auditorLabel: WAVE2_SYNTHETIC_LABEL,
+    ...optimizerSnapshot(),
     openDentalConfigured: isOpenDentalConfigured(env),
   };
 }
@@ -211,7 +219,21 @@ function loadLiveStore(
     auditorOrigin: env.EOB_ERA_PATH ? "live" : "synthetic-demo",
     auditorSynthetic: !env.EOB_ERA_PATH,
     auditorLabel: env.EOB_ERA_PATH ? "Live de-identified EOB/ERA feed" : WAVE2_SYNTHETIC_LABEL,
+    ...optimizerSnapshot(),
     openDentalConfigured: openDental.configured,
+  };
+}
+
+function optimizerSnapshot(): Pick<StoreSnapshot, "optimizerRows" | "optimizerOffices" | "optimizerLabel"> {
+  const demo = buildUcrOptimizerDemo();
+  return {
+    optimizerRows: buildOptimizerRows({
+      fees: demo.fees,
+      percentiles: demo.percentiles,
+      ceilings: demo.ceilings,
+    }),
+    optimizerOffices: demo.offices.map((office) => office.office),
+    optimizerLabel: UCR_OPTIMIZER_SYNTHETIC_LABEL,
   };
 }
 
@@ -517,6 +539,29 @@ export function eligibilityPrecheckPayload(
     openDentalConfigured: store.openDentalConfigured,
     strippedPhiColumns: store.eligibilityStrippedPhiColumns,
     issues: store.eligibilityIssues,
+    ...result,
+  };
+}
+
+export function ucrOptimizerPayload(
+  store: StoreSnapshot,
+  filters: { office?: string; category?: string; targetLiftPct?: number } = {},
+  rows?: UcrOptimizerInputRow[],
+): UcrOptimizerResponse {
+  const result = optimizeUcrFees({
+    rows: rows ?? store.optimizerRows,
+    offices: store.optimizerOffices,
+    ...(filters.office ? { office: filters.office } : {}),
+    ...(filters.category ? { category: filters.category } : {}),
+    ...(filters.targetLiftPct != null ? { targetLiftPct: filters.targetLiftPct } : {}),
+  });
+  return {
+    origin: rows ? store.origin : "synthetic-demo",
+    synthetic: rows ? store.synthetic : true,
+    label: rows ? store.label : store.optimizerLabel,
+    asOf: store.asOf,
+    strippedPhiColumns: [],
+    issues: [],
     ...result,
   };
 }

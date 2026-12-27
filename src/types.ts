@@ -649,3 +649,143 @@ export interface EligibilityPrecheckResponse extends EligibilityPrecheckResult {
   strippedPhiColumns: string[];
   issues: ParseIssue[];
 }
+
+export const DEFAULT_UCR_OPTIMIZER_OFFICES = [
+  "Camarillo",
+  "Hillview",
+  "Marin",
+  "Riverpark",
+  "Encino",
+  "Beverly Hills",
+  "Puri Dentistry",
+  "Sherman Oaks",
+  "Santa Monica",
+  "Northridge",
+] as const;
+
+export type CdtCategory =
+  | "exams"
+  | "fillings"
+  | "crowns"
+  | "SRP"
+  | "implants"
+  | "extractions"
+  | "endo"
+  | "appliances";
+
+export type UcrLiftAction = "lift" | "Hold";
+
+export interface UcrOptimizerOffice {
+  office: string;
+  zip: string;
+}
+
+export interface ZipPercentileBenchmark {
+  office: string;
+  zip: string;
+  cdtCode: string;
+  p50: number;
+  p70: number;
+  p80: number;
+  p90: number;
+}
+
+export interface OfficeUcrFee {
+  office: string;
+  zip: string;
+  cdtCode: string;
+  category: CdtCategory;
+  description: string;
+  currentUcr: number;
+  annualVolume: number;
+}
+
+export interface PpoFeeCeiling {
+  office: string | null;
+  cdtCode: string;
+  ppoCeiling: number;
+}
+
+export interface UcrOptimizerInputRow {
+  office: string;
+  zip: string;
+  cdtCode: string;
+  category: CdtCategory;
+  description: string;
+  currentUcr: number;
+  annualVolume: number;
+  p50: number;
+  p70: number;
+  p80: number;
+  p90: number;
+  ppoCeiling: number | null;
+}
+
+export interface UcrLiftRecommendation {
+  office: string;
+  zip: string;
+  cdtCode: string;
+  category: CdtCategory;
+  description: string;
+  currentUcr: number;
+  annualVolume: number;
+  p50: number;
+  p70: number;
+  p80: number;
+  p85: number;
+  p90: number;
+  ppoCeiling: number | null;
+  belowPpoCeiling: boolean;
+  nearPpoCeiling: boolean;
+  aboveTargetPercentile: boolean;
+  action: UcrLiftAction;
+  targetLiftPct: number;
+  appliedLiftPct: number;
+  recommendedFee: number;
+  annualMarginLift: number;
+  guardrailCap: number;
+  flags: Array<
+    | "below-ppo-ceiling"
+    | "near-ppo-ceiling"
+    | "above-target-percentile"
+    | "guardrail-capped"
+    | "hold"
+  >;
+  reason: string;
+}
+
+export interface UcrOptimizerRollup {
+  key: string;
+  codes: number;
+  liftCount: number;
+  holdCount: number;
+  annualMarginLift: number;
+}
+
+export interface UcrOptimizerResult {
+  offices: string[];
+  targetLiftPct: number;
+  guardrailPercentile: number;
+  kpis: {
+    offices: number;
+    cdtCodes: number;
+    recommendations: number;
+    liftCount: number;
+    holdCount: number;
+    belowPpoCeiling: number;
+    annualMarginLift: number;
+  };
+  rows: UcrLiftRecommendation[];
+  byOffice: UcrOptimizerRollup[];
+  byCategory: UcrOptimizerRollup[];
+  byCode: UcrOptimizerRollup[];
+}
+
+export interface UcrOptimizerResponse extends UcrOptimizerResult {
+  origin: DataOrigin;
+  synthetic: boolean;
+  label: string;
+  asOf: string;
+  strippedPhiColumns: string[];
+  issues: ParseIssue[];
+}

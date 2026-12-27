@@ -50,6 +50,7 @@ describe("HTTP API", () => {
     expect(response.text).toContain("PPO Underpayment Auditor (4-Office Pilot)");
     expect(response.text).toContain("Credentialing & Expiration Watch");
     expect(response.text).toContain("Next-Day Eligibility Pre-Check (4-Office Pilot)");
+    expect(response.text).toContain("Annual UCR & Top-25 CDT Optimizer (10 Offices)");
   });
 
   it("serves Wave 2 PPO auditor filters and compare", async () => {
@@ -197,5 +198,62 @@ describe("HTTP API", () => {
     expect(rejected.status).toBe(400);
     expect(JSON.stringify(rejected.body)).not.toContain("REDACT-ME");
     expect(JSON.stringify(rejected.body)).not.toContain("redact@example.invalid");
+  });
+
+  it("serves the 10-office UCR optimizer and rejects PHI simulations", async () => {
+    const all = await request(app).get("/api/pilots/ucr-optimizer");
+    const office = await request(app).get("/api/pilots/ucr-optimizer").query({ office: "Marin" });
+    const crowns = await request(app).get("/api/pilots/ucr-optimizer").query({ category: "crowns" });
+    const lift = await request(app).get("/api/pilots/ucr-optimizer").query({ targetLiftPct: 5 });
+
+    expect(all.status).toBe(200);
+    expect(all.body.synthetic).toBe(true);
+    expect(all.body.offices).toHaveLength(10);
+    expect(all.body.kpis.cdtCodes).toBe(25);
+    expect(all.body.byOffice).toHaveLength(10);
+    expect(office.body.rows.every((row: { office: string }) => row.office === "Marin")).toBe(true);
+    expect(crowns.body.rows.every((row: { category: string }) => row.category === "crowns")).toBe(true);
+    expect(lift.body.targetLiftPct).toBe(5);
+    expect(all.body.rows.some((row: { action: string }) => row.action === "Hold")).toBe(true);
+    expect(all.body.kpis.belowPpoCeiling).toBeGreaterThan(0);
+
+    const simulate = await request(app)
+      .post("/api/pilots/ucr-optimizer/simulate")
+      .send({
+        targetLiftPct: 4,
+        rows: [
+          {
+            office: "Encino",
+            zip: "SYN-ZIP-05",
+            cdtCode: "D0120",
+            currentUcr: 70,
+            annualVolume: 100,
+            p50: 72,
+            p70: 80,
+            p80: 86,
+            p90: 94,
+            ppoCeiling: 61,
+          },
+        ],
+      });
+    expect(simulate.status).toBe(200);
+    expect(simulate.body.rows[0].action).toBe("lift");
+    expect(simulate.body.kpis.annualMarginLift).toBeGreaterThan(0);
+
+    const rejected = await request(app)
+      .post("/api/pilots/ucr-optimizer/simulate")
+      .send({
+        rows: [
+          {
+            office: "Camarillo",
+            cdtCode: "D1110",
+            currentUcr: 140,
+            patientName: "REDACT-ME",
+            ssn: "SYN-SSN-TEST",
+          },
+        ],
+      });
+    expect(rejected.status).toBe(400);
+    expect(JSON.stringify(rejected.body)).not.toContain("REDACT-ME");
   });
 });

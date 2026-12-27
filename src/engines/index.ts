@@ -20,3 +20,11 @@ export {
   summarizeCredentialingWatch,
 } from "./credentialing-watch.js";
 export { DEFAULT_UNUSED_BENEFITS_THRESHOLD, nextDayIso, runEligibilityPrecheck } from "./eligibility-precheck.js";
+export {
+  DEFAULT_TARGET_LIFT_PCT,
+  TOP_25_CDT_CODES,
+  buildOptimizerRows,
+  clampTargetLiftPct,
+  optimizeUcrFees,
+  recommendLift,
+} from "./ucr-fee-optimizer.js";

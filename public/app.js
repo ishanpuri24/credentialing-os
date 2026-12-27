@@ -9,6 +9,7 @@ const state = {
   watch: null,
   watchSummary: null,
   eligibility: null,
+  optimizer: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -23,7 +24,7 @@ document.querySelectorAll(".tab").forEach((button) => {
 });
 
 async function load() {
-  const [health, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility] = await Promise.all([
+  const [health, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility, optimizer] = await Promise.all([
     get("/api/health"),
     get("/api/matrix"),
     get("/api/matrix/reconcile"),
@@ -35,6 +36,7 @@ async function load() {
     get("/api/pilots/credentialing-watch"),
     get("/api/pilots/credentialing-watch/summary"),
     get("/api/pilots/eligibility-precheck"),
+    get("/api/pilots/ucr-optimizer"),
   ]);
 
   $("banner").textContent = health.label;
@@ -49,6 +51,7 @@ async function load() {
   state.watch = watch;
   state.watchSummary = watchSummary;
   state.eligibility = eligibility;
+  state.optimizer = optimizer;
   renderAll();
 }
 
@@ -69,6 +72,7 @@ function renderAll() {
   renderAuditor();
   renderWatch();
   renderEligibility();
+  renderOptimizer();
 }
 
 function kpi(label, value) {
@@ -102,6 +106,7 @@ function renderOverview() {
       <p class="demo-label">${escapeHtml(state.auditor.label)}</p>
       <p>PPO auditor annualized leakage: <strong>${money(state.auditor.kpis.annualizedLeakage)}</strong> across ${state.auditor.offices.join(", ")}.</p>
       <p>Credentialing watch production-stall risks: <strong>${state.watchSummary.counts.productionStallRisks}</strong>. Next-day eligibility checks: <strong>${state.eligibility.kpis.totalChecks}</strong> with <strong>${state.eligibility.kpis.unusedBenefits500}</strong> unused-benefit opportunities at $${state.eligibility.minRemaining}+.</p>
+      <p>10-office UCR optimizer estimated annual pure-margin lift: <strong>${money(state.optimizer.kpis.annualMarginLift)}</strong> at a ${state.optimizer.targetLiftPct}% target.</p>
     </div>
   `;
 }
@@ -484,6 +489,59 @@ function renderEligibility() {
           row.pendingTreatmentValue == null ? "—" : money(row.pendingTreatmentValue),
           row.conversionScore,
         ]),
+      )}
+    </div>
+  `;
+}
+
+function renderOptimizer() {
+  const o = state.optimizer;
+  $("optimizer").innerHTML = `
+    <p class="demo-label">${escapeHtml(o.label)}</p>
+    <div class="kpis">
+      ${kpi("Offices", o.kpis.offices)}
+      ${kpi("Top-25 CDT codes", o.kpis.cdtCodes)}
+      ${kpi("Lift recommendations", o.kpis.liftCount)}
+      ${kpi("Hold", o.kpis.holdCount)}
+      ${kpi("Below PPO ceiling", o.kpis.belowPpoCeiling)}
+      ${kpi("Annual margin lift", money(o.kpis.annualMarginLift))}
+    </div>
+    <div class="card">
+      <h2>Annual UCR & Top-25 CDT Optimizer (10 Offices)</h2>
+      <p>Read-only internal model. Safe ${o.targetLiftPct}% lifts are capped at the local ${o.guardrailPercentile}th zip percentile unless current UCR sits below the contracted PPO ceiling. Codes already above the target percentile are Hold.</p>
+      ${table(
+        ["Office", "Zip", "Codes", "Lift", "Hold", "Annual margin lift"],
+        o.byOffice.map((row) => [row.key, o.rows.find((item) => item.office === row.key)?.zip ?? "—", row.codes, row.liftCount, row.holdCount, money(row.annualMarginLift)]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Category rollup</h2>
+      ${table(
+        ["Category", "Codes", "Lift", "Hold", "Annual margin lift"],
+        o.byCategory.map((row) => [row.key, row.codes, row.liftCount, row.holdCount, money(row.annualMarginLift)]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Top recommended lifts</h2>
+      ${table(
+        ["Office", "CDT", "Category", "Current UCR", "P80", "PPO ceiling", "Action", "Lift %", "Recommended", "Annual lift", "Reason"],
+        o.rows
+          .filter((row) => row.action === "lift")
+          .sort((a, b) => b.annualMarginLift - a.annualMarginLift)
+          .slice(0, 25)
+          .map((row) => [
+            row.office,
+            row.cdtCode,
+            row.category,
+            money(row.currentUcr),
+            money(row.p80),
+            row.ppoCeiling == null ? "—" : money(row.ppoCeiling),
+            row.action,
+            `${row.appliedLiftPct}%`,
+            money(row.recommendedFee),
+            money(row.annualMarginLift),
+            row.reason,
+          ]),
       )}
     </div>
   `;

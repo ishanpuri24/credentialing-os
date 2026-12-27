@@ -26,7 +26,9 @@ export {
   createOpenDentalAdapter,
   isOpenDentalConfigured,
 } from "./open-dental.js";
+export { adaptUcrOptimizerJson, adaptUcrOptimizerRecords } from "./ucr-optimizer.js";
 export type { AdapterResult } from "./insurance-grid.js";
+export type { UcrOptimizerAdapterResult } from "./ucr-optimizer.js";
 export type { ComplianceOsFeed } from "./compliance-os.js";
 export type { EobEraAdapterResult } from "./eob-era.js";
 export type { OpenDentalAdapterResult, OpenDentalEligibilityAdapter } from "./open-dental.js";

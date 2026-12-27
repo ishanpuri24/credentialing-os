@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildSyntheticDemo, SYNTHETIC_LABEL } from "../src/fixtures/synthetic-demo.js";
 import { buildWave2SyntheticDemo, WAVE2_SYNTHETIC_LABEL } from "../src/fixtures/wave2-demo.js";
+import { buildUcrOptimizerDemo, UCR_OPTIMIZER_SYNTHETIC_LABEL } from "../src/fixtures/ucr-optimizer-demo.js";
 import { AS_OF } from "./helpers.js";
 
 describe("synthetic data hygiene", () => {
@@ -35,5 +36,16 @@ describe("synthetic data hygiene", () => {
       true,
     );
     expect(wave2.gridRows.every((row) => row.NPI?.startsWith("SYN-NPI-"))).toBe(true);
+  });
+
+  it("keeps UCR optimizer fixtures synthetic and free of patient identifiers", () => {
+    const optimizer = buildUcrOptimizerDemo();
+    const blob = JSON.stringify(optimizer);
+    expect(UCR_OPTIMIZER_SYNTHETIC_LABEL).toContain("SYNTHETIC DEMO DATA");
+    expect(optimizer.offices).toHaveLength(10);
+    expect(optimizer.fees).toHaveLength(250);
+    expect(blob).not.toMatch(/\b\d{10}\b/);
+    expect(blob).not.toMatch(/patientName|dateOfBirth|"ssn"|patient name/i);
+    expect(optimizer.offices.every((office) => office.zip.startsWith("SYN-ZIP-"))).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import express, { type Express, type Request, type Response } from "express";
 import { adaptEligibilityJson } from "./adapters/open-dental.js";
 import { adaptEobEraJson } from "./adapters/eob-era.js";
+import { adaptUcrOptimizerJson } from "./adapters/ucr-optimizer.js";
 import {
   benchmarkingPayload,
   credentialingWatchPayload,
@@ -16,6 +17,7 @@ import {
   reconcilePayload,
   renegotiationPayload,
   renewalsPayload,
+  ucrOptimizerPayload,
   type StoreOptions,
 } from "./data/store.js";
 import { payloadContainsPhi } from "./phi.js";
@@ -197,6 +199,61 @@ export function createApp(options: CreateAppOptions = {}): Express {
     });
   });
 
+  app.get("/api/pilots/ucr-optimizer", (req: Request, res: Response) => {
+    const filters: { office?: string; category?: string; targetLiftPct?: number } = {};
+    const office = queryString(req.query.office);
+    const category = queryString(req.query.category);
+    const targetLiftPct = queryNumber(req.query.targetLiftPct);
+    if (office) filters.office = office;
+    if (category) filters.category = category;
+    if (targetLiftPct != null) filters.targetLiftPct = targetLiftPct;
+    res.json(ucrOptimizerPayload(snapshot(), filters));
+  });
+
+  app.post("/api/pilots/ucr-optimizer/simulate", (req: Request, res: Response) => {
+    const body: unknown = req.body;
+    const phiColumns = payloadContainsPhi(body);
+    if (phiColumns.length > 0) {
+      res.status(400).json({
+        error: "Payload contains PHI columns and was rejected",
+        rejectedPhiColumns: phiColumns,
+        synthetic: true,
+      });
+      return;
+    }
+    const rows = extractOptimizerRows(body);
+    if (!rows) {
+      res.status(400).json({ error: "Simulation must include UCR / zip-percentile / PPO-ceiling rows", synthetic: true });
+      return;
+    }
+    const adapted = adaptUcrOptimizerJson(rows, { rejectPhi: true });
+    if (adapted.rejected) {
+      res.status(400).json({
+        error: "Payload contains PHI columns and was rejected",
+        rejectedPhiColumns: adapted.strippedPhiColumns,
+        synthetic: true,
+      });
+      return;
+    }
+    const targetLiftPct = isRecord(body) ? queryNumber(body.targetLiftPct) : undefined;
+    const office = isRecord(body) ? queryString(body.office) : undefined;
+    const category = isRecord(body) ? queryString(body.category) : undefined;
+    const payload = ucrOptimizerPayload(
+      snapshot(),
+      {
+        ...(office ? { office } : {}),
+        ...(category ? { category } : {}),
+        ...(targetLiftPct != null ? { targetLiftPct } : {}),
+      },
+      adapted.rows,
+    );
+    res.json({
+      ...payload,
+      strippedPhiColumns: adapted.strippedPhiColumns,
+      issues: adapted.issues,
+    });
+  });
+
   app.get("/api/renegotiation/packets/:state", (req: Request, res: Response) => {
     const state = String(req.params.state ?? "").toUpperCase();
     if (!/^[A-Z]{2}$/.test(state)) {
@@ -261,6 +318,16 @@ function parseCompareBody(body: unknown):
   const minVariance = queryNumber(body.minVariance);
   if (minVariance != null) result.minVariance = minVariance;
   return result;
+}
+
+function extractOptimizerRows(body: unknown): unknown[] | null {
+  if (Array.isArray(body)) return body;
+  if (!isRecord(body)) return null;
+  if (Array.isArray(body.rows)) return body.rows;
+  if (Array.isArray(body.fees)) return body.fees;
+  if (Array.isArray(body.inputs)) return body.inputs;
+  if (Array.isArray(body.benchmarks)) return body.benchmarks;
+  return null;
 }
 
 function extractEligibilityRecords(body: unknown): unknown[] | null {

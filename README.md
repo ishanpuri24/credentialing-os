@@ -34,6 +34,7 @@ Default cohort: **Riverpark, Camarillo, Oxnard, Encino** (`PPO_PILOT_OFFICES` ov
 1. **PPO Underpayment & Fee-Schedule Auditor** — de-identified EOB/ERA lines vs contracted PPO fees; systematic vs one-off detection; annualized leakage; ranked renegotiation targets.
 2. **Credentialing & Expiration Watch** — CAQH, PPO enrollments, licenses, DEA, malpractice; EXPIRED / 30 / 60 / 90 plus stalled PPO packets; production-stall risk ranking with owner actions.
 3. **Next-Day Insurance Eligibility & Unused-Benefits Pre-Check** — Open Dental adapter keyed by `apptToken` / `chartToken` only; lapsed/unverified front-desk queue; `$500+` unused-benefits conversion list. No patient-facing sends.
+4. **Annual UCR & Top-25 CDT Fee-Schedule Optimizer** — 10-office zip-percentile and PPO-ceiling benchmarks; safe 3–5% pure-margin lift recommendations with Hold flags above the local guardrail. Read-only.
 
 PHI columns (patient name, DOB, SSN, phone, email, and similar) are stripped on ingest and rejected on pilot POST endpoints. Values are never logged or returned.
 
@@ -54,6 +55,8 @@ PHI columns (patient name, DOB, SSN, phone, email, and similar) are stripped on 
 | GET | `/api/pilots/credentialing-watch/summary` | Executive counts + top production-stall risks |
 | GET | `/api/pilots/eligibility-precheck` | Next-day pre-check (`office`, `status`, `minRemaining`) |
 | POST | `/api/pilots/eligibility-precheck/run` | Run a de-identified next-day batch |
+| GET | `/api/pilots/ucr-optimizer` | 10-office UCR optimizer (`office`, `category`, `targetLiftPct`) |
+| POST | `/api/pilots/ucr-optimizer/simulate` | Read-only what-if lift simulation |
 
 When no live source is configured, every payload includes `synthetic: true` and a synthetic demo label.
 
