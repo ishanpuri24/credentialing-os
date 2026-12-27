@@ -1,0 +1,337 @@
+const state = {
+  matrix: null,
+  reconcile: null,
+  followups: null,
+  renewals: null,
+  ucr: null,
+  packet: null,
+};
+
+const $ = (id) => document.getElementById(id);
+
+document.querySelectorAll(".tab").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((tab) => tab.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach((panel) => panel.classList.remove("active"));
+    button.classList.add("active");
+    $(button.dataset.tab).classList.add("active");
+  });
+});
+
+async function load() {
+  const [health, matrix, reconcile, followups, renewals, ucr, packet] = await Promise.all([
+    get("/api/health"),
+    get("/api/matrix"),
+    get("/api/matrix/reconcile"),
+    get("/api/matrix/follow-ups"),
+    get("/api/renewals"),
+    get("/api/benchmarking/ucr?state=CA"),
+    get("/api/renegotiation/packets/CA"),
+  ]);
+
+  $("banner").textContent = health.label;
+  $("asof").innerHTML = `<div>As of ${health.asOf}</div><div>${health.origin}</div>`;
+  state.matrix = matrix;
+  state.reconcile = reconcile;
+  state.followups = followups;
+  state.renewals = renewals;
+  state.ucr = ucr;
+  state.packet = packet;
+  renderAll();
+}
+
+async function get(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url} failed`);
+  return response.json();
+}
+
+function renderAll() {
+  renderOverview();
+  renderMatrix();
+  renderReconcile();
+  renderFollowups();
+  renderRenewals();
+  renderUcr();
+  renderPacket();
+}
+
+function kpi(label, value) {
+  return `<article class="kpi"><span>${label}</span><strong>${value ?? "—"}</strong></article>`;
+}
+
+function renderOverview() {
+  const m = state.matrix.kpis;
+  const r = state.reconcile;
+  const n = state.renewals.kpis;
+  const u = state.ucr.kpis;
+  $("overview").innerHTML = `
+    <div class="kpis">
+      ${kpi("Clinics", m.offices)}
+      ${kpi("Providers", m.providers)}
+      ${kpi("Payers", m.payers)}
+      ${kpi("Median days to effective", m.medianTimeToEffectiveDays)}
+      ${kpi("Red SLA", m.redSla)}
+      ${kpi("Follow-ups due", state.followups.total)}
+      ${kpi("Renewals expired", n.expired)}
+      ${kpi("Weighted % of UCR", u.weightedPctOfUcr)}
+    </div>
+    <div class="card">
+      <h2>Wave 1 operating picture</h2>
+      <p>SLA target is a median time-to-effective of 75 days or less. Current median: <strong>${m.medianTimeToEffectiveDays ?? "n/a"}</strong> (${m.medianMeetsTarget ? "meets target" : "above target"}).</p>
+      <p>Submitted-date completeness: <strong>${r.submittedDateCompletenessPct}%</strong>. Approved tracker rows missing from the active grid: <strong>${r.approvedMissingFromGrid}</strong>.</p>
+      <p>California packet flags <strong>${state.packet.summary.upcomingAnniversaries30}</strong> anniversaries inside 30 days and <strong>${state.packet.summary.highRiskRedlines}</strong> high-risk redlines.</p>
+    </div>
+  `;
+}
+
+function renderMatrix() {
+  const offices = unique(state.matrix.rows.map((row) => row.office));
+  const payers = unique(state.matrix.rows.map((row) => row.payer));
+  $("matrix").innerHTML = `
+    <div class="kpis">
+      ${kpi("Green", state.matrix.sla.counts.green)}
+      ${kpi("Yellow", state.matrix.sla.counts.yellow)}
+      ${kpi("Red", state.matrix.sla.counts.red)}
+      ${kpi("Pending", state.matrix.kpis.pendingRows)}
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <input id="filter-provider" placeholder="Filter provider" />
+        <select id="filter-office"><option value="">All clinics</option>${offices.map((office) => `<option>${office}</option>`).join("")}</select>
+        <select id="filter-payer"><option value="">All payers</option>${payers.map((payer) => `<option>${payer}</option>`).join("")}</select>
+        <select id="filter-sla">
+          <option value="">All SLA bands</option>
+          <option value="green">Green &lt; 45</option>
+          <option value="yellow">Yellow 45–75</option>
+          <option value="red">Red &gt; 75</option>
+        </select>
+      </div>
+      <div id="matrix-table"></div>
+    </div>
+  `;
+  ["filter-provider", "filter-office", "filter-payer", "filter-sla"].forEach((id) => {
+    $(id).addEventListener("input", drawMatrixTable);
+  });
+  drawMatrixTable();
+}
+
+function drawMatrixTable() {
+  const provider = $("filter-provider").value.toLowerCase();
+  const office = $("filter-office").value;
+  const payer = $("filter-payer").value;
+  const sla = $("filter-sla").value;
+  const rows = state.matrix.rows.filter((row) => {
+    if (provider && !row.provider.toLowerCase().includes(provider)) return false;
+    if (office && row.office !== office) return false;
+    if (payer && row.payer !== payer) return false;
+    if (sla && row.slaBand !== sla) return false;
+    return true;
+  });
+  if (rows.length === 0) {
+    $("matrix-table").innerHTML = `<p class="empty">No matrix rows match the current filters.</p>`;
+    return;
+  }
+  $("matrix-table").innerHTML = `<p class="scroll-hint">Swipe sideways to see status, dates, and SLA.</p>${table(
+    ["Provider", "Clinic", "Payer", "Plan", "Status", "Submitted", "Effective", "Days", "SLA"],
+    rows.map((row) => [
+      row.provider,
+      row.office,
+      row.payer,
+      row.planName,
+      row.activeStatus,
+      row.submittedDate ?? "—",
+      row.effectiveDate ?? "—",
+      row.daysPending ?? "—",
+      row.slaBand ? `<span class="pill ${row.slaBand}">${row.slaBand}</span>` : "—",
+    ]),
+  )}`;
+}
+
+function renderReconcile() {
+  const r = state.reconcile;
+  $("reconcile").innerHTML = `
+    <div class="kpis">
+      ${kpi("Submitted-date completeness", `${r.submittedDateCompletenessPct}%`)}
+      ${kpi("Approved missing from grid", r.approvedMissingFromGrid)}
+      ${kpi("Unparseable dates", r.unparseableDateCount)}
+      ${kpi("Status conflicts", r.conflictingActiveStatus)}
+    </div>
+    <div class="card">
+      <h2>Tracker vs Insurance Grid</h2>
+      ${table(
+        ["Kind", "Provider", "Clinic", "Payer", "Detail"],
+        r.discrepancies.map((item) => [item.kind, item.provider, item.office, item.payer, item.detail]),
+      )}
+    </div>
+  `;
+}
+
+function renderFollowups() {
+  $("followups").innerHTML = `
+    <div class="kpis">
+      ${kpi("Queue total", state.followups.total)}
+      ${kpi("Overdue", state.followups.overdue)}
+      ${kpi("Upcoming 14 days", state.followups.upcoming)}
+    </div>
+    ${state.followups.groups
+      .map(
+        (group) => `
+        <div class="card">
+          <h3>${group.payer} · ${group.office}</h3>
+          <p>${group.overdueCount} overdue · ${group.upcomingCount} upcoming</p>
+          ${table(
+            ["Provider", "Status", "Next follow-up", "Days", "Pending", "SLA", "Ref"],
+            group.items.map((item) => [
+              item.provider,
+              item.currentStatus,
+              item.nextFollowUpDate,
+              item.daysUntilFollowUp,
+              item.daysPending ?? "—",
+              item.slaBand ? `<span class="pill ${item.slaBand}">${item.slaBand}</span>` : "—",
+              item.referenceNumber,
+            ]),
+          )}
+        </div>`,
+      )
+      .join("")}
+  `;
+}
+
+function renderRenewals() {
+  const k = state.renewals.kpis;
+  $("renewals").innerHTML = `
+    <div class="kpis">
+      ${kpi("Expired", k.expired)}
+      ${kpi("30-day", k.due30)}
+      ${kpi("60-day", k.due60)}
+      ${kpi("90-day", k.due90)}
+      ${kpi("Missing CAQH ID", k.missingCaqhId)}
+    </div>
+    <div class="card">
+      <h2>CAQH, license, DEA, malpractice, payer recredentialing</h2>
+      ${table(
+        ["Tier", "Provider", "Kind", "Subject", "Due", "Days", "Notes"],
+        state.renewals.items.map((item) => [
+          `<span class="pill ${tierClass(item.alertTier)}">${item.alertTier}</span>`,
+          item.provider,
+          item.kind,
+          item.subject,
+          item.dueDate ?? "—",
+          item.daysUntilDue ?? "—",
+          item.notes,
+        ]),
+      )}
+    </div>
+  `;
+}
+
+function renderUcr() {
+  const rows = state.ucr.rows.filter((row) => row.pctOfUcr != null).slice(0, 12);
+  $("ucr").innerHTML = `
+    <div class="kpis">
+      ${kpi("Median % of UCR", state.ucr.kpis.medianPctOfUcr)}
+      ${kpi("Weighted % of UCR", state.ucr.kpis.weightedPctOfUcr)}
+      ${kpi("Missing fees", state.ucr.kpis.missingFees)}
+      ${kpi("Incorrect fees", state.ucr.kpis.incorrectFees)}
+    </div>
+    <div class="card">
+      <h2>Contracted fees as % of UCR</h2>
+      <div class="bars">
+        ${rows
+          .map(
+            (row) => `
+          <div class="bar-row">
+            <span>${row.payer} ${row.cdtCode}</span>
+            <div class="bar"><i style="width:${Math.min(row.pctOfUcr, 100)}%"></i></div>
+            <span>${row.pctOfUcr}%</span>
+          </div>`,
+          )
+          .join("")}
+      </div>
+    </div>
+    <div class="card">
+      <h2>Portfolio uplift scenarios</h2>
+      ${table(
+        ["Scenario", "Current $", "Scenario $", "Uplift $", "Uplift %"],
+        state.ucr.scenarios.map((scenario) => [
+          scenario.name,
+          money(scenario.currentPortfolioRevenue),
+          money(scenario.scenarioPortfolioRevenue),
+          money(scenario.upliftDollars),
+          `${scenario.upliftPct}%`,
+        ]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Fee schedule detail</h2>
+      ${table(
+        ["Payer", "Plan", "Type", "CDT", "Contracted", "UCR", "% UCR", "Variance", "Flags"],
+        state.ucr.rows.map((row) => [
+          row.payer,
+          row.planName,
+          row.planType,
+          row.cdtCode,
+          row.contractedFee ?? "missing",
+          row.ucrFee ?? "—",
+          row.pctOfUcr ?? "—",
+          row.dollarVariance ?? "—",
+          row.flags.join(", ") || "—",
+        ]),
+      )}
+    </div>
+  `;
+}
+
+function renderPacket() {
+  const p = state.packet;
+  $("packet").innerHTML = `
+    <div class="kpis">
+      ${kpi("30-day anniversaries", p.summary.upcomingAnniversaries30)}
+      ${kpi("60-day anniversaries", p.summary.upcomingAnniversaries60)}
+      ${kpi("High-risk redlines", p.summary.highRiskRedlines)}
+      ${kpi("CDT targets", p.summary.prioritizedCdtTargets)}
+    </div>
+    <div class="card">
+      <h2>California anniversary calendar</h2>
+      ${table(
+        ["Payer", "Plan", "Anniversary", "Days", "Window", "Status"],
+        p.anniversaries.map((row) => [row.payer, row.planName, row.anniversaryDate, row.daysUntil, row.window, row.negotiationStatus]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Markdown export</h2>
+      <pre class="packet">${escapeHtml(p.markdown)}</pre>
+    </div>
+  `;
+}
+
+function table(headers, rows) {
+  return `<table><thead><tr>${headers.map((header) => `<th>${header}</th>`).join("")}</tr></thead><tbody>${rows
+    .map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
+    .join("")}</tbody></table>`;
+}
+
+function unique(values) {
+  return [...new Set(values)].sort();
+}
+
+function money(value) {
+  return `$${Number(value).toLocaleString()}`;
+}
+
+function tierClass(tier) {
+  if (tier === "EXPIRED") return "EXPIRED";
+  if (tier === "30-day") return "t30";
+  if (tier === "60-day") return "t60";
+  if (tier === "90-day") return "t90";
+  return "green";
+}
+
+function escapeHtml(value) {
+  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+}
+
+load().catch((error) => {
+  $("banner").textContent = `Dashboard failed to load: ${error.message}`;
+});
