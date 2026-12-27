@@ -51,6 +51,7 @@ describe("HTTP API", () => {
     expect(response.text).toContain("Credentialing & Expiration Watch");
     expect(response.text).toContain("Next-Day Eligibility Pre-Check (4-Office Pilot)");
     expect(response.text).toContain("Annual UCR & Top-25 CDT Optimizer (10 Offices)");
+    expect(response.text).toContain("PPO Profitability & Drop Simulator (10 Offices)");
   });
 
   it("serves Wave 2 PPO auditor filters and compare", async () => {
@@ -255,5 +256,65 @@ describe("HTTP API", () => {
       });
     expect(rejected.status).toBe(400);
     expect(JSON.stringify(rejected.body)).not.toContain("REDACT-ME");
+  });
+
+  it("serves PPO profitability ranking and rejects PHI simulations", async () => {
+    const all = await request(app).get("/api/pilots/ppo-profitability");
+    const office = await request(app).get("/api/pilots/ppo-profitability").query({ office: "Marin" });
+    const drops = await request(app).get("/api/pilots/ppo-profitability").query({ tier: "DROP_CANDIDATE" });
+    const attrition = await request(app).get("/api/pilots/ppo-profitability").query({ attritionPct: 40 });
+
+    expect(all.status).toBe(200);
+    expect(all.body.synthetic).toBe(true);
+    expect(all.body.offices).toHaveLength(10);
+    expect(all.body.kpis.dropCandidates).toBeGreaterThan(0);
+    expect(all.body.scenarios.some((row: { attritionPct: number }) => row.attritionPct === 35)).toBe(true);
+    expect(all.body.scenarios.some((row: { attritionPct: number }) => row.attritionPct === 50)).toBe(true);
+    expect(office.body.plans.every((row: { office: string }) => row.office === "Marin")).toBe(true);
+    expect(drops.body.plans.every((row: { tier: string }) => row.tier === "DROP_CANDIDATE")).toBe(true);
+    expect(attrition.body.scenarios[0].attritionPct).toBe(40);
+    expect(JSON.stringify(all.body)).not.toMatch(/patientName|"dob"|ssn/i);
+
+    const simulate = await request(app)
+      .post("/api/pilots/ppo-profitability/simulate")
+      .send({
+        attritionPct: 35,
+        oonRetentionPct: 85,
+        backfillPct: 60,
+        plans: [
+          {
+            office: "Encino",
+            payer: "Cigna",
+            planName: "Cigna PPO",
+            billedUcr: 120000,
+            netCollected: 54000,
+            totalChairHours: 420,
+            activePatientVolume: 80,
+            oonRate: 88,
+          },
+        ],
+      });
+    expect(simulate.status).toBe(200);
+    expect(simulate.body.plans[0].tier).toBe("DROP_CANDIDATE");
+    expect(simulate.body.plans[0].writeOffPct).toBe(55);
+
+    const rejected = await request(app)
+      .post("/api/pilots/ppo-profitability/simulate")
+      .send({
+        plans: [
+          {
+            office: "Camarillo",
+            payer: "Guardian",
+            billedUcr: 90000,
+            netCollected: 40000,
+            totalChairHours: 300,
+            patientName: "REDACT-ME",
+            email: "redact@example.invalid",
+          },
+        ],
+      });
+    expect(rejected.status).toBe(400);
+    expect(JSON.stringify(rejected.body)).not.toContain("REDACT-ME");
+    expect(JSON.stringify(rejected.body)).not.toContain("redact@example.invalid");
   });
 });

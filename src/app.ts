@@ -4,6 +4,7 @@ import express, { type Express, type Request, type Response } from "express";
 import { adaptEligibilityJson } from "./adapters/open-dental.js";
 import { adaptEobEraJson } from "./adapters/eob-era.js";
 import { adaptUcrOptimizerJson } from "./adapters/ucr-optimizer.js";
+import { adaptPpoProfitJson } from "./adapters/ppo-profitability.js";
 import {
   benchmarkingPayload,
   credentialingWatchPayload,
@@ -18,6 +19,7 @@ import {
   renegotiationPayload,
   renewalsPayload,
   ucrOptimizerPayload,
+  ppoProfitabilityPayload,
   type StoreOptions,
 } from "./data/store.js";
 import { payloadContainsPhi } from "./phi.js";
@@ -254,6 +256,65 @@ export function createApp(options: CreateAppOptions = {}): Express {
     });
   });
 
+  app.get("/api/pilots/ppo-profitability", (req: Request, res: Response) => {
+    const filters: { office?: string; tier?: string; attritionPct?: number } = {};
+    const office = queryString(req.query.office);
+    const tier = queryString(req.query.tier);
+    const attritionPct = queryNumber(req.query.attritionPct);
+    if (office) filters.office = office;
+    if (tier) filters.tier = tier;
+    if (attritionPct != null) filters.attritionPct = attritionPct;
+    res.json(ppoProfitabilityPayload(snapshot(), filters));
+  });
+
+  app.post("/api/pilots/ppo-profitability/simulate", (req: Request, res: Response) => {
+    const body: unknown = req.body;
+    const phiColumns = payloadContainsPhi(body);
+    if (phiColumns.length > 0) {
+      res.status(400).json({
+        error: "Payload contains PHI columns and was rejected",
+        rejectedPhiColumns: phiColumns,
+        synthetic: true,
+      });
+      return;
+    }
+    const plans = extractProfitPlans(body);
+    if (!plans) {
+      res.status(400).json({ error: "Simulation must include a de-identified PPO plan list", synthetic: true });
+      return;
+    }
+    const adapted = adaptPpoProfitJson(plans, { rejectPhi: true });
+    if (adapted.rejected) {
+      res.status(400).json({
+        error: "Payload contains PHI columns and was rejected",
+        rejectedPhiColumns: adapted.strippedPhiColumns,
+        synthetic: true,
+      });
+      return;
+    }
+    const attritionPct = isRecord(body) ? queryNumber(body.attritionPct) : undefined;
+    const oonRetentionPct = isRecord(body) ? queryNumber(body.oonRetentionPct) : undefined;
+    const backfillPct = isRecord(body) ? queryNumber(body.backfillPct) : undefined;
+    const office = isRecord(body) ? queryString(body.office) : undefined;
+    const tier = isRecord(body) ? queryString(body.tier) : undefined;
+    const payload = ppoProfitabilityPayload(
+      snapshot(),
+      {
+        ...(office ? { office } : {}),
+        ...(tier ? { tier } : {}),
+        ...(attritionPct != null ? { attritionPct } : {}),
+        ...(oonRetentionPct != null ? { oonRetentionPct } : {}),
+        ...(backfillPct != null ? { backfillPct } : {}),
+      },
+      adapted.rows,
+    );
+    res.json({
+      ...payload,
+      strippedPhiColumns: adapted.strippedPhiColumns,
+      issues: adapted.issues,
+    });
+  });
+
   app.get("/api/renegotiation/packets/:state", (req: Request, res: Response) => {
     const state = String(req.params.state ?? "").toUpperCase();
     if (!/^[A-Z]{2}$/.test(state)) {
@@ -318,6 +379,14 @@ function parseCompareBody(body: unknown):
   const minVariance = queryNumber(body.minVariance);
   if (minVariance != null) result.minVariance = minVariance;
   return result;
+}
+
+function extractProfitPlans(body: unknown): unknown[] | null {
+  if (Array.isArray(body)) return body;
+  if (!isRecord(body)) return null;
+  if (Array.isArray(body.plans)) return body.plans;
+  if (Array.isArray(body.rows)) return body.rows;
+  return null;
 }
 
 function extractOptimizerRows(body: unknown): unknown[] | null {

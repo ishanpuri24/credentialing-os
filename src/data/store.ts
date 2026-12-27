@@ -32,6 +32,8 @@ import {
   buildWave2SyntheticDemo,
 } from "../fixtures/wave2-demo.js";
 import { UCR_OPTIMIZER_SYNTHETIC_LABEL, buildUcrOptimizerDemo } from "../fixtures/ucr-optimizer-demo.js";
+import { PPO_PROFIT_SYNTHETIC_LABEL, buildPpoProfitabilityDemo } from "../fixtures/ppo-profitability-demo.js";
+import { simulatePpoProfitability } from "../engines/ppo-profitability-simulator.js";
 import type {
   BenchmarkingResponse,
   CaqhRecord,
@@ -52,6 +54,8 @@ import type {
   PpoFeeScheduleRow,
   UcrOptimizerInputRow,
   UcrOptimizerResponse,
+  PpoProfitPlanInput,
+  PpoProfitabilityResponse,
   ReconciliationReport,
   RenegotiationPacket,
   RenewalsResponse,
@@ -93,6 +97,9 @@ export interface StoreSnapshot {
   optimizerRows: UcrOptimizerInputRow[];
   optimizerOffices: string[];
   optimizerLabel: string;
+  profitPlans: PpoProfitPlanInput[];
+  profitOffices: string[];
+  profitLabel: string;
   openDentalConfigured: boolean;
 }
 
@@ -161,6 +168,7 @@ export function loadSyntheticStore(asOf: string, env: NodeJS.ProcessEnv = proces
     auditorSynthetic: true,
     auditorLabel: WAVE2_SYNTHETIC_LABEL,
     ...optimizerSnapshot(),
+    ...profitSnapshot(),
     openDentalConfigured: isOpenDentalConfigured(env),
   };
 }
@@ -220,7 +228,17 @@ function loadLiveStore(
     auditorSynthetic: !env.EOB_ERA_PATH,
     auditorLabel: env.EOB_ERA_PATH ? "Live de-identified EOB/ERA feed" : WAVE2_SYNTHETIC_LABEL,
     ...optimizerSnapshot(),
+    ...profitSnapshot(),
     openDentalConfigured: openDental.configured,
+  };
+}
+
+function profitSnapshot(): Pick<StoreSnapshot, "profitPlans" | "profitOffices" | "profitLabel"> {
+  const demo = buildPpoProfitabilityDemo();
+  return {
+    profitPlans: demo.plans,
+    profitOffices: demo.offices,
+    profitLabel: PPO_PROFIT_SYNTHETIC_LABEL,
   };
 }
 
@@ -559,6 +577,37 @@ export function ucrOptimizerPayload(
     origin: rows ? store.origin : "synthetic-demo",
     synthetic: rows ? store.synthetic : true,
     label: rows ? store.label : store.optimizerLabel,
+    asOf: store.asOf,
+    strippedPhiColumns: [],
+    issues: [],
+    ...result,
+  };
+}
+
+export function ppoProfitabilityPayload(
+  store: StoreSnapshot,
+  filters: {
+    office?: string;
+    tier?: string;
+    attritionPct?: number;
+    oonRetentionPct?: number;
+    backfillPct?: number;
+  } = {},
+  plans?: PpoProfitPlanInput[],
+): PpoProfitabilityResponse {
+  const result = simulatePpoProfitability({
+    plans: plans ?? store.profitPlans,
+    offices: store.profitOffices,
+    ...(filters.office ? { office: filters.office } : {}),
+    ...(filters.tier ? { tier: filters.tier } : {}),
+    ...(filters.attritionPct != null ? { attritionPct: filters.attritionPct } : {}),
+    ...(filters.oonRetentionPct != null ? { oonRetentionPct: filters.oonRetentionPct } : {}),
+    ...(filters.backfillPct != null ? { backfillPct: filters.backfillPct } : {}),
+  });
+  return {
+    origin: plans ? store.origin : "synthetic-demo",
+    synthetic: plans ? store.synthetic : true,
+    label: plans ? store.label : store.profitLabel,
     asOf: store.asOf,
     strippedPhiColumns: [],
     issues: [],

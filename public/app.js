@@ -10,6 +10,7 @@ const state = {
   watchSummary: null,
   eligibility: null,
   optimizer: null,
+  profit: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -24,7 +25,7 @@ document.querySelectorAll(".tab").forEach((button) => {
 });
 
 async function load() {
-  const [health, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility, optimizer] = await Promise.all([
+  const [health, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility, optimizer, profit] = await Promise.all([
     get("/api/health"),
     get("/api/matrix"),
     get("/api/matrix/reconcile"),
@@ -37,6 +38,7 @@ async function load() {
     get("/api/pilots/credentialing-watch/summary"),
     get("/api/pilots/eligibility-precheck"),
     get("/api/pilots/ucr-optimizer"),
+    get("/api/pilots/ppo-profitability"),
   ]);
 
   $("banner").textContent = health.label;
@@ -52,6 +54,7 @@ async function load() {
   state.watchSummary = watchSummary;
   state.eligibility = eligibility;
   state.optimizer = optimizer;
+  state.profit = profit;
   renderAll();
 }
 
@@ -73,6 +76,7 @@ function renderAll() {
   renderWatch();
   renderEligibility();
   renderOptimizer();
+  renderProfit();
 }
 
 function kpi(label, value) {
@@ -107,6 +111,7 @@ function renderOverview() {
       <p>PPO auditor annualized leakage: <strong>${money(state.auditor.kpis.annualizedLeakage)}</strong> across ${state.auditor.offices.join(", ")}.</p>
       <p>Credentialing watch production-stall risks: <strong>${state.watchSummary.counts.productionStallRisks}</strong>. Next-day eligibility checks: <strong>${state.eligibility.kpis.totalChecks}</strong> with <strong>${state.eligibility.kpis.unusedBenefits500}</strong> unused-benefit opportunities at $${state.eligibility.minRemaining}+.</p>
       <p>10-office UCR optimizer estimated annual pure-margin lift: <strong>${money(state.optimizer.kpis.annualMarginLift)}</strong> at a ${state.optimizer.targetLiftPct}% target.</p>
+      <p>PPO drop-candidate plans: <strong>${state.profit.kpis.dropCandidates}</strong>. Conservative 35% attrition net annual impact: <strong>${money(state.profit.kpis.conservativeNetGain)}</strong>.</p>
     </div>
   `;
 }
@@ -542,6 +547,73 @@ function renderOptimizer() {
             money(row.annualMarginLift),
             row.reason,
           ]),
+      )}
+    </div>
+  `;
+}
+
+function renderProfit() {
+  const p = state.profit;
+  $("profit").innerHTML = `
+    <p class="demo-label">${escapeHtml(p.label)}</p>
+    <div class="kpis">
+      ${kpi("Plans", p.kpis.plans)}
+      ${kpi("Drop candidates", p.kpis.dropCandidates)}
+      ${kpi("Renegotiate first", p.kpis.renegotiateFirst)}
+      ${kpi("Retain", p.kpis.retain)}
+      ${kpi("Active volume", p.kpis.activePatientVolume)}
+      ${kpi("35% attrition net gain", money(p.kpis.conservativeNetGain))}
+    </div>
+    <div class="card">
+      <h2>PPO Profitability & Drop Simulator (10 Offices)</h2>
+      <p>Read-only internal ranking by write-off %, net reimbursement per chair-hour, and aggregate active volume. No patient identifiers and no patient-facing sends.</p>
+      ${table(
+        ["Rank", "Office", "Plan", "Write-off %", "Net $/chair-hour", "Volume", "Chair-hours", "Tier", "Reason"],
+        p.plans.map((row) => [
+          row.rank,
+          row.office,
+          `${row.payer} · ${row.planName}`,
+          `${row.writeOffPct}%`,
+          money(row.netPerChairHour),
+          row.activePatientVolume,
+          row.totalChairHours,
+          row.tier,
+          row.reason,
+        ]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Attrition scenarios</h2>
+      <p>Higher attrition can show a larger modeled gain when freed chair-hours are backfilled at retained-plan net $/chair-hour. Break-even retention is the share of current volume that must stay on an OON/UCR fee to match today's net collections. A 0% break-even means chair-hour backfill alone already covers current drop-candidate collections. Break-even does not change with the scenario attrition rate.</p>
+      ${table(
+        ["Scenario", "Attrition %", "OON retention %", "Backfill %", "Current net", "Scenario net", "Net gain", "Hours freed", "Break-even retention %"],
+        p.scenarios.map((row) => [
+          row.name,
+          row.attritionPct,
+          row.oonRetentionPct,
+          row.backfillPct,
+          money(row.currentNetCollected),
+          money(row.scenarioNetRevenue),
+          money(row.netAnnualGain),
+          row.chairHoursFreed,
+          row.breakEvenRetentionPct ?? "—",
+        ]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Per-office breakdown</h2>
+      ${table(
+        ["Office", "Plans", "Drop", "Renegotiate", "Retain", "Net collected", "Volume", "35% net gain"],
+        p.byOffice.map((row) => [
+          row.office,
+          row.plans,
+          row.dropCandidates,
+          row.renegotiateFirst,
+          row.retain,
+          money(row.netCollected),
+          row.activePatientVolume,
+          money(row.conservativeNetGain),
+        ]),
       )}
     </div>
   `;

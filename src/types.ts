@@ -789,3 +789,90 @@ export interface UcrOptimizerResponse extends UcrOptimizerResult {
   strippedPhiColumns: string[];
   issues: ParseIssue[];
 }
+
+export type PpoProfitTier = "DROP_CANDIDATE" | "RENEGOTIATE_FIRST" | "RETAIN";
+
+export interface PpoProfitPlanInput {
+  office: string;
+  payer: string;
+  planName: string;
+  billedUcr: number;
+  netCollected: number;
+  totalChairHours: number;
+  activePatientVolume: number;
+  oonRate: number;
+}
+
+export interface PpoProfitPlanResult {
+  rank: number;
+  office: string;
+  payer: string;
+  planName: string;
+  billedUcr: number;
+  netCollected: number;
+  totalChairHours: number;
+  activePatientVolume: number;
+  oonRate: number;
+  writeOffPct: number;
+  netPerChairHour: number;
+  tier: PpoProfitTier;
+  reason: string;
+}
+
+export interface PpoAttritionScenario {
+  name: string;
+  attritionPct: number;
+  oonRetentionPct: number;
+  backfillPct: number;
+  currentNetCollected: number;
+  retainedOonRevenue: number;
+  backfillRevenue: number;
+  scenarioNetRevenue: number;
+  netAnnualGain: number;
+  chairHoursFreed: number;
+  breakEvenRetentionPct: number | null;
+}
+
+export interface PpoOfficeProfitBreakdown {
+  office: string;
+  plans: number;
+  dropCandidates: number;
+  renegotiateFirst: number;
+  retain: number;
+  billedUcr: number;
+  netCollected: number;
+  chairHours: number;
+  activePatientVolume: number;
+  conservativeNetGain: number;
+}
+
+export interface PpoProfitabilityResult {
+  offices: string[];
+  attritionPct: number;
+  oonRetentionPct: number;
+  backfillPct: number;
+  kpis: {
+    plans: number;
+    dropCandidates: number;
+    renegotiateFirst: number;
+    retain: number;
+    billedUcr: number;
+    netCollected: number;
+    chairHours: number;
+    activePatientVolume: number;
+    conservativeNetGain: number;
+  };
+  plans: PpoProfitPlanResult[];
+  dropCandidates: PpoProfitPlanResult[];
+  scenarios: PpoAttritionScenario[];
+  byOffice: PpoOfficeProfitBreakdown[];
+}
+
+export interface PpoProfitabilityResponse extends PpoProfitabilityResult {
+  origin: DataOrigin;
+  synthetic: boolean;
+  label: string;
+  asOf: string;
+  strippedPhiColumns: string[];
+  issues: ParseIssue[];
+}

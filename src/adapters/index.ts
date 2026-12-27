@@ -27,6 +27,7 @@ export {
   isOpenDentalConfigured,
 } from "./open-dental.js";
 export { adaptUcrOptimizerJson, adaptUcrOptimizerRecords } from "./ucr-optimizer.js";
+export { adaptPpoProfitJson, adaptPpoProfitRecords } from "./ppo-profitability.js";
 export type { AdapterResult } from "./insurance-grid.js";
 export type { UcrOptimizerAdapterResult } from "./ucr-optimizer.js";
 export type { ComplianceOsFeed } from "./compliance-os.js";

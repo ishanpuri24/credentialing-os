@@ -28,3 +28,10 @@ export {
   optimizeUcrFees,
   recommendLift,
 } from "./ucr-fee-optimizer.js";
+export {
+  classifyProfitTier,
+  netPerChairHour,
+  simulateDropScenario,
+  simulatePpoProfitability,
+  writeOffPct,
+} from "./ppo-profitability-simulator.js";
