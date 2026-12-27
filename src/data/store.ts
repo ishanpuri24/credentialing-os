@@ -11,6 +11,16 @@ import {
   createOpenDentalAdapter,
   isOpenDentalConfigured,
 } from "../adapters/index.js";
+import { getLiveRuntimeState, LIVE_CACHE_TTL_MS } from "../live/runtime.js";
+import {
+  liveAuditorLines,
+  liveContractedFees,
+  liveOptimizerRows,
+  livePpoFeeSchedule,
+  liveProfitPlans,
+  liveUcrFees,
+} from "../live/map-store.js";
+import type { OpenDentalLiveSnapshot } from "../opendental/sync.js";
 import { todayIso } from "../dates.js";
 import { benchmarkFees, buildUpliftScenarios, summarizeBenchmark } from "../engines/benchmarking.js";
 import {
@@ -48,8 +58,10 @@ import type {
   EligibilityPrecheckResponse,
   EnrollmentTrackerRow,
   FollowUpQueue,
+  FreshnessResponse,
   HealthResponse,
   InsuranceGridRow,
+  ModuleDataStatus,
   MatrixResponse,
   PayerRecredentialingNotice,
   PpoAuditorResponse,
@@ -109,6 +121,23 @@ export interface StoreSnapshot {
   outreachGaps: UcrGapStat[];
   outreachLabel: string;
   openDentalConfigured: boolean;
+  openDentalLive: boolean;
+  clinicRegistryConfigured: boolean;
+  clinicRegistryLive: boolean;
+  lastRefreshedAt: string | null;
+  liveSnapshot: OpenDentalLiveSnapshot | null;
+  openDentalCounts: StoreSnapshotCounts | null;
+  moduleDataStatus: Record<string, ModuleDataStatus>;
+}
+
+interface StoreSnapshotCounts {
+  clinics: number;
+  carriers: number;
+  plans: number;
+  feeSchedules: number;
+  fees: number;
+  activeDoctors: number;
+  activeHygienists: number;
 }
 
 export interface StoreOptions {
@@ -122,10 +151,9 @@ export function loadStore(options: StoreOptions = {}): StoreSnapshot {
   const liveGrid = env.INSURANCE_GRID_PATH;
   const liveTracker = env.ENROLLMENT_TRACKER_PATH;
 
-  if (liveGrid && liveTracker) {
-    return loadLiveStore(env, asOf, liveGrid, liveTracker);
-  }
-  return loadSyntheticStore(asOf, env);
+  const base =
+    liveGrid && liveTracker ? loadLiveStore(env, asOf, liveGrid, liveTracker) : loadSyntheticStore(asOf, env);
+  return overlayOpenDentalLive(base, env);
 }
 
 export function loadSyntheticStore(asOf: string, env: NodeJS.ProcessEnv = process.env): StoreSnapshot {
@@ -179,6 +207,13 @@ export function loadSyntheticStore(asOf: string, env: NodeJS.ProcessEnv = proces
     ...profitSnapshot(),
     ...outreachSnapshot(asOf, demo.ucr, demo.contracted),
     openDentalConfigured: isOpenDentalConfigured(env),
+    openDentalLive: false,
+    clinicRegistryConfigured: false,
+    clinicRegistryLive: false,
+    lastRefreshedAt: null,
+    liveSnapshot: null,
+    openDentalCounts: null,
+    moduleDataStatus: notLiveModules(),
   };
 }
 
@@ -240,7 +275,177 @@ function loadLiveStore(
     ...profitSnapshot(),
     ...outreachSnapshot(asOf, ucr, contracted),
     openDentalConfigured: openDental.configured,
+    openDentalLive: false,
+    clinicRegistryConfigured: false,
+    clinicRegistryLive: false,
+    lastRefreshedAt: null,
+    liveSnapshot: null,
+    openDentalCounts: null,
+    moduleDataStatus: notLiveModules(),
   };
+}
+
+const NOT_LIVE_MODULES = [
+  "matrix",
+  "renewals",
+  "credentialingWatch",
+  "eligibility",
+  "caqh",
+  "compliance",
+  "payerContracts",
+  "payerOutreach",
+  "ucrOptimizer",
+] as const;
+
+function notLiveModules(): Record<string, ModuleDataStatus> {
+  return {
+    clinics: "NOT_LIVE",
+    carriers: "NOT_LIVE",
+    plans: "NOT_LIVE",
+    feeSchedules: "NOT_LIVE",
+    fees: "NOT_LIVE",
+    providers: "NOT_LIVE",
+    ucrVsPpo: "NOT_LIVE",
+    ppoAggregates: "NOT_LIVE",
+    ppoAuditor: "NOT_LIVE",
+    ppoProfitability: "NOT_LIVE",
+    ucrBenchmark: "NOT_LIVE",
+    matrix: "NOT_LIVE",
+    renewals: "NOT_LIVE",
+    credentialingWatch: "NOT_LIVE",
+    eligibility: "NOT_LIVE",
+    caqh: "NOT_LIVE",
+    compliance: "NOT_LIVE",
+    payerContracts: "NOT_LIVE",
+    payerOutreach: "NOT_LIVE",
+    ucrOptimizer: "NOT_LIVE",
+  };
+}
+
+function liveModules(snapshot: OpenDentalLiveSnapshot): Record<string, ModuleDataStatus> {
+  const status = notLiveModules();
+  status.clinics = "LIVE";
+  status.carriers = "LIVE";
+  status.plans = "LIVE";
+  status.feeSchedules = "LIVE";
+  status.fees = "LIVE";
+  status.providers = "LIVE";
+  status.ucrVsPpo = snapshot.feeComparisons.length > 0 ? "LIVE" : "NOT_LIVE";
+  status.ucrBenchmark = snapshot.feeComparisons.length > 0 ? "LIVE" : "NOT_LIVE";
+  status.ppoAggregates = snapshot.ppoAggregatesLive ? "LIVE" : "NOT_LIVE";
+  status.ppoAuditor = snapshot.ppoCdtAggregates.length > 0 || snapshot.feeComparisons.length > 0 ? "LIVE" : "NOT_LIVE";
+  status.ppoProfitability =
+    snapshot.ppoAggregatesLive || snapshot.feeComparisons.length > 0 ? "LIVE" : "NOT_LIVE";
+  for (const key of NOT_LIVE_MODULES) {
+    status[key] = "NOT_LIVE";
+  }
+  return status;
+}
+
+function overlayOpenDentalLive(store: StoreSnapshot, env: NodeJS.ProcessEnv): StoreSnapshot {
+  const runtime = getLiveRuntimeState(env);
+  const snapshot = runtime.snapshot;
+  const next: StoreSnapshot = {
+    ...store,
+    openDentalConfigured: runtime.openDentalConfigured || isOpenDentalConfigured(env),
+    openDentalLive: runtime.openDentalLive,
+    clinicRegistryConfigured: runtime.clinicRegistryConfigured,
+    clinicRegistryLive: runtime.clinicRegistryLive,
+    lastRefreshedAt: runtime.lastRefreshedAt,
+    liveSnapshot: snapshot,
+    openDentalCounts: runtime.counts,
+  };
+
+  if (!runtime.openDentalLive || !snapshot) {
+    const countsLive = Boolean(runtime.openDentalLive && runtime.counts);
+    return {
+      ...next,
+      origin: countsLive ? "open-dental-live" : "not-live",
+      synthetic: !countsLive,
+      label: countsLive
+        ? "LIVE Open Dental counts — remaining modules are still warming up."
+        : runtime.openDentalConfigured
+          ? "NOT LIVE — Open Dental is configured but live counts are still warming up or unavailable."
+          : "NOT LIVE — Open Dental is not configured. Fixture metrics are labeled NOT LIVE and are not real dollars.",
+      ucr: [],
+      contracted: [],
+      eobLines: [],
+      ppoFees: [],
+      optimizerRows: [],
+      optimizerOffices: [],
+      profitPlans: [],
+      profitOffices: [],
+      eligibility: [],
+      auditorOrigin: "not-live",
+      auditorSynthetic: true,
+      auditorLabel: "NOT LIVE — PPO auditor dollars require live Open Dental aggregates or fee schedules",
+      eligibilityOrigin: "not-live",
+      eligibilitySynthetic: true,
+      eligibilityLabel: "NOT LIVE — next-day eligibility is not backed by a live patient eligibility feed",
+      optimizerLabel: "NOT LIVE — UCR optimizer dollars require live Open Dental fees and zip-percentile sources",
+      profitLabel: "NOT LIVE — PPO profitability dollars require live Open Dental aggregates",
+      outreachLabel: "NOT LIVE payer contract anniversary dates and POCs — Google Sheets is not wired",
+      moduleDataStatus: notLiveModules(),
+    };
+  }
+
+  const ucr = liveUcrFees(snapshot);
+  const contracted = liveContractedFees(snapshot);
+  const optimizer = liveOptimizerRows(snapshot);
+  const clinicNames = snapshot.clinics.map((clinic) => clinic.name);
+  const moduleDataStatus = liveModules(snapshot);
+
+  return {
+    ...next,
+    origin: "open-dental-live",
+    synthetic: false,
+    label: "LIVE Open Dental — zero-PHI clinics, carriers, fee schedules, and aggregate PPO metrics.",
+    ucr: ucr.length > 0 ? ucr : store.ucr,
+    contracted: contracted.length > 0 ? contracted : store.contracted,
+    ppoFees: snapshot.feeComparisons.length > 0 ? livePpoFeeSchedule(snapshot) : store.ppoFees,
+    eobLines: liveAuditorLines(snapshot),
+    eobIssues: [],
+    eobStrippedPhiColumns: [],
+    auditorOrigin: "open-dental-live",
+    auditorSynthetic: false,
+    auditorLabel:
+      snapshot.ppoCdtAggregates.length > 0
+        ? "LIVE Open Dental aggregate claimproc metrics (zero PHI)"
+        : "LIVE Open Dental fee-schedule UCR vs PPO gap metrics (aggregate claimprocs unavailable)",
+    profitPlans: liveProfitPlans(snapshot),
+    profitOffices: clinicNames.length > 0 ? clinicNames : store.profitOffices,
+    profitLabel: snapshot.ppoAggregatesLive
+      ? "LIVE Open Dental aggregate PPO reimbursement and write-off metrics"
+      : "LIVE Open Dental fee-schedule-derived UCR vs PPO gap metrics",
+    optimizerRows: optimizer.rows.length > 0 ? optimizer.rows : store.optimizerRows,
+    optimizerOffices: optimizer.offices.length > 0 ? optimizer.offices : store.optimizerOffices,
+    optimizerLabel: "NOT LIVE zip-percentile lifts — current UCR and PPO ceilings are live Open Dental fees",
+    outreachGaps: (contracted.length > 0 ? contracted : store.contracted).map((row) => {
+      const ucrFee = (ucr.length > 0 ? ucr : store.ucr).find((item) => item.cdtCode === row.cdtCode)?.ucrFee ?? null;
+      const pctOfUcr =
+        row.contractedFee != null && ucrFee != null && ucrFee > 0
+          ? Math.round((row.contractedFee / ucrFee) * 1000) / 10
+          : null;
+      return {
+        payer: row.payer,
+        cdtCode: row.cdtCode,
+        pctOfUcr,
+        contractedFee: row.contractedFee,
+        ucrFee,
+      };
+    }),
+    outreachLabel: "NOT LIVE payer contract anniversary dates and POCs — Google Sheets is not wired",
+    pilotOffices: env.PPO_PILOT_OFFICES ? store.pilotOffices : clinicNames.length > 0 ? clinicNames : store.pilotOffices,
+    eligibilityOrigin: "not-live",
+    eligibilitySynthetic: true,
+    eligibilityLabel: "NOT LIVE — next-day eligibility is not backed by a live patient eligibility feed",
+    moduleDataStatus,
+  };
+}
+
+function moduleFlags(store: StoreSnapshot, moduleName: string): { dataStatus: ModuleDataStatus; isLive: boolean } {
+  const dataStatus = store.moduleDataStatus[moduleName] ?? "NOT_LIVE";
+  return { dataStatus, isLive: dataStatus === "LIVE" };
 }
 
 function outreachSnapshot(
@@ -327,6 +532,64 @@ export function healthPayload(store: StoreSnapshot): HealthResponse {
     label: store.label,
     asOf: store.asOf,
     openDentalConfigured: store.openDentalConfigured,
+    openDentalLive: store.openDentalLive,
+    openDentalCounts: store.openDentalCounts,
+    clinicRegistryConfigured: store.clinicRegistryConfigured,
+    clinicRegistryLive: store.clinicRegistryLive,
+    lastRefreshedAt: store.lastRefreshedAt,
+    moduleDataStatus: store.moduleDataStatus,
+  };
+}
+
+export function freshnessPayload(store: StoreSnapshot): FreshnessResponse {
+  const lastRefreshedAt = store.lastRefreshedAt;
+  const ageSeconds =
+    lastRefreshedAt == null ? null : Math.max(0, Math.round((Date.now() - Date.parse(lastRefreshedAt)) / 1000));
+  let status: FreshnessResponse["status"] = "degraded";
+  if (store.openDentalLive && ageSeconds != null && ageSeconds <= LIVE_CACHE_TTL_MS / 1000) {
+    status = "fresh";
+  } else if (store.openDentalLive) {
+    status = "stale";
+  } else if (store.openDentalConfigured) {
+    status = "degraded";
+  }
+  return {
+    status,
+    origin: store.origin,
+    synthetic: store.synthetic,
+    openDentalConfigured: store.openDentalConfigured,
+    openDentalLive: store.openDentalLive,
+    lastRefreshedAt,
+    ageSeconds,
+    openDentalCounts: store.openDentalCounts,
+  };
+}
+
+export function liveOpenDentalPayload(store: StoreSnapshot) {
+  const snapshot = store.liveSnapshot;
+  return {
+    origin: store.origin,
+    synthetic: store.synthetic,
+    openDentalLive: store.openDentalLive,
+    clinicRegistryLive: store.clinicRegistryLive,
+    lastRefreshedAt: store.lastRefreshedAt,
+    dataStatus: store.openDentalLive ? "LIVE" : "NOT_LIVE",
+    isLive: store.openDentalLive,
+    counts: snapshot?.counts ?? getLiveRuntimeState().counts,
+    clinics: snapshot?.clinics ?? [],
+    carriers: snapshot?.carriers ?? [],
+    feeSchedules: snapshot?.feeSchedules ?? [],
+    providers: (snapshot?.providers ?? []).map((provider) => ({
+      provNum: provider.provNum,
+      abbr: provider.abbr,
+      specialty: provider.specialty,
+      isSecondary: provider.isSecondary,
+      clinicNum: provider.clinicNum,
+    })),
+    feeComparisons: snapshot?.feeComparisons ?? [],
+    ppoAggregates: snapshot?.ppoAggregates ?? [],
+    ppoAggregatesLive: snapshot?.ppoAggregatesLive ?? false,
+    moduleDataStatus: store.moduleDataStatus,
   };
 }
 
@@ -354,6 +617,7 @@ export function matrixPayload(
     synthetic: store.synthetic,
     label: store.label,
     asOf: store.asOf,
+    ...moduleFlags(store, "matrix"),
     kpis: {
       providers: new Set(allRows.map((row) => row.provider)).size,
       offices: new Set(allRows.map((row) => row.office)).size,
@@ -411,6 +675,7 @@ export function renewalsPayload(store: StoreSnapshot): RenewalsResponse {
     synthetic: store.synthetic,
     label: store.label,
     asOf: store.asOf,
+    ...moduleFlags(store, "renewals"),
     kpis: {
       total: items.length,
       expired: items.filter((item) => item.alertTier === "EXPIRED").length,
@@ -435,10 +700,14 @@ export function renewalsPayload(store: StoreSnapshot): RenewalsResponse {
 export function benchmarkingPayload(store: StoreSnapshot, state?: string): BenchmarkingResponse {
   const rows = benchmarkFees(store.ucr, store.contracted, state);
   return {
-    origin: store.origin,
-    synthetic: store.synthetic,
-    label: store.label,
+    origin: store.moduleDataStatus.ucrBenchmark === "LIVE" ? store.origin : "not-live",
+    synthetic: store.moduleDataStatus.ucrBenchmark !== "LIVE",
+    label:
+      store.moduleDataStatus.ucrBenchmark === "LIVE"
+        ? "LIVE Open Dental UCR vs contracted PPO fee schedules"
+        : "NOT LIVE — UCR benchmark is not backed by live Open Dental fees",
     asOf: store.asOf,
+    ...moduleFlags(store, "ucrBenchmark"),
     state: state ?? null,
     kpis: summarizeBenchmark(rows),
     rows,
@@ -448,16 +717,23 @@ export function benchmarkingPayload(store: StoreSnapshot, state?: string): Bench
 
 export function renegotiationPayload(store: StoreSnapshot, state: string): RenegotiationPacket {
   const benchmarks = benchmarkFees(store.ucr, store.contracted, state.toUpperCase());
-  return buildRenegotiationPacket({
+  const packet = buildRenegotiationPacket({
     state,
     asOf: store.asOf,
-    origin: store.origin,
-    synthetic: store.synthetic,
-    label: store.label,
+    origin: store.moduleDataStatus.payerContracts === "LIVE" ? store.origin : "not-live",
+    synthetic: store.moduleDataStatus.payerContracts !== "LIVE",
+    label:
+      store.moduleDataStatus.ucrBenchmark === "LIVE"
+        ? "NOT LIVE anniversary calendar and redlines — UCR gaps use live Open Dental fees"
+        : store.label,
     calendar: store.calendar,
     redlines: store.redlines,
     benchmarks,
   });
+  return {
+    ...packet,
+    ...moduleFlags(store, "payerContracts"),
+  };
 }
 
 export function ppoAuditorPayload(
@@ -500,6 +776,7 @@ export function ppoAuditorPayload(
     synthetic: overrides.lines ? store.synthetic : store.auditorSynthetic,
     label: overrides.lines ? store.label : store.auditorLabel,
     asOf: store.asOf,
+    ...moduleFlags(store, overrides.lines ? "ppoAuditor" : "ppoAuditor"),
     strippedPhiColumns: store.eobStrippedPhiColumns,
     issues: store.eobIssues,
     ...result,
@@ -539,6 +816,7 @@ export function credentialingWatchPayload(
     synthetic: store.synthetic,
     label: store.label,
     asOf: store.asOf,
+    ...moduleFlags(store, "credentialingWatch"),
     kpis: {
       total: items.length,
       expired: items.filter((item) => item.alertTier === "EXPIRED").length,
@@ -563,12 +841,15 @@ export function credentialingWatchSummaryPayload(store: StoreSnapshot): Credenti
     tracker: store.tracker,
     payerNotices: store.payerNotices,
   });
-  return summarizeCredentialingWatch(items, {
-    origin: store.origin,
-    synthetic: store.synthetic,
-    label: store.label,
-    asOf: store.asOf,
-  });
+  return {
+    ...summarizeCredentialingWatch(items, {
+      origin: store.origin,
+      synthetic: store.synthetic,
+      label: store.label,
+      asOf: store.asOf,
+    }),
+    ...moduleFlags(store, "credentialingWatch"),
+  };
 }
 
 export function eligibilityPrecheckPayload(
@@ -593,6 +874,8 @@ export function eligibilityPrecheckPayload(
     asOf: store.asOf,
     nextDay: nextDayIso(store.asOf),
     openDentalConfigured: store.openDentalConfigured,
+    dataStatus: records ? "LIVE" : "NOT_LIVE",
+    isLive: Boolean(records),
     strippedPhiColumns: store.eligibilityStrippedPhiColumns,
     issues: store.eligibilityIssues,
     ...result,
@@ -612,10 +895,13 @@ export function ucrOptimizerPayload(
     ...(filters.targetLiftPct != null ? { targetLiftPct: filters.targetLiftPct } : {}),
   });
   return {
-    origin: rows ? store.origin : "synthetic-demo",
-    synthetic: rows ? store.synthetic : true,
+    origin: rows ? store.origin : store.openDentalLive ? "open-dental-live" : "not-live",
+    synthetic: rows ? store.synthetic : !store.openDentalLive,
     label: rows ? store.label : store.optimizerLabel,
     asOf: store.asOf,
+    dataStatus: "NOT_LIVE",
+    isLive: false,
+    zipPercentilesLive: false,
     strippedPhiColumns: [],
     issues: [],
     ...result,
@@ -643,10 +929,12 @@ export function ppoProfitabilityPayload(
     ...(filters.backfillPct != null ? { backfillPct: filters.backfillPct } : {}),
   });
   return {
-    origin: plans ? store.origin : "synthetic-demo",
-    synthetic: plans ? store.synthetic : true,
+    origin: plans ? store.origin : store.moduleDataStatus.ppoProfitability === "LIVE" ? "open-dental-live" : "not-live",
+    synthetic: plans ? store.synthetic : store.moduleDataStatus.ppoProfitability !== "LIVE",
     label: plans ? store.label : store.profitLabel,
     asOf: store.asOf,
+    ...moduleFlags(store, "ppoProfitability"),
+    chairHoursLive: false,
     strippedPhiColumns: [],
     issues: [],
     ...result,
@@ -668,13 +956,16 @@ export function payerOutreachPayload(
     ...(filters.daysOut != null ? { daysOut: filters.daysOut } : {}),
   });
   return {
-    origin: overrides ? store.origin : "synthetic-demo",
+    origin: overrides ? store.origin : "not-live",
     synthetic: overrides ? store.synthetic : true,
     label: overrides ? store.label : store.outreachLabel,
     asOf: store.asOf,
+    dataStatus: "NOT_LIVE",
+    isLive: false,
     strippedPhiColumns: [],
     issues: [],
     ...result,
+    autoSend: false,
   };
 }
 

@@ -34,3 +34,6 @@ export type { UcrOptimizerAdapterResult } from "./ucr-optimizer.js";
 export type { ComplianceOsFeed } from "./compliance-os.js";
 export type { EobEraAdapterResult } from "./eob-era.js";
 export type { OpenDentalAdapterResult, OpenDentalEligibilityAdapter } from "./open-dental.js";
+export { normalizeOpenDentalAuthHeader, readOpenDentalApiKey } from "../opendental/auth.js";
+export { assertReadOnlySql } from "../opendental/sql-guard.js";
+export { OpenDentalClient } from "../opendental/client.js";

@@ -1,4 +1,6 @@
 const state = {
+  health: null,
+  live: null,
   matrix: null,
   reconcile: null,
   followups: null,
@@ -26,8 +28,9 @@ document.querySelectorAll(".tab").forEach((button) => {
 });
 
 async function load() {
-  const [health, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility, optimizer, profit, outreach] = await Promise.all([
+  const [health, live, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility, optimizer, profit, outreach] = await Promise.all([
     get("/api/health"),
+    get("/api/live/open-dental"),
     get("/api/matrix"),
     get("/api/matrix/reconcile"),
     get("/api/matrix/follow-ups"),
@@ -44,7 +47,10 @@ async function load() {
   ]);
 
   $("banner").textContent = health.label;
-  $("asof").innerHTML = `<div>As of ${health.asOf}</div><div>${health.origin}</div>`;
+  $("banner").className = `banner ${health.openDentalLive ? "live" : "not-live"}`;
+  $("asof").innerHTML = `<div>As of ${health.asOf}</div><div>${health.origin}</div><div>${health.openDentalLive ? "Open Dental LIVE" : "Open Dental NOT LIVE"}</div>`;
+  state.health = health;
+  state.live = live;
   state.matrix = matrix;
   state.reconcile = reconcile;
   state.followups = followups;
@@ -87,36 +93,58 @@ function kpi(label, value) {
   return `<article class="kpi"><span>${label}</span><strong>${value ?? "—"}</strong></article>`;
 }
 
+function statusBadge(payload) {
+  const live = payload?.isLive === true || payload?.dataStatus === "LIVE";
+  return live ? `<span class="live-badge">LIVE</span>` : `<span class="not-live-badge">NOT LIVE</span>`;
+}
+
 function renderOverview() {
   const m = state.matrix.kpis;
   const r = state.reconcile;
   const n = state.renewals.kpis;
   const u = state.ucr.kpis;
+  const counts = state.health.openDentalCounts;
+  const clinics = state.live.clinics ?? [];
   $("overview").innerHTML = `
     <div class="kpis">
-      ${kpi("Clinics", m.offices)}
-      ${kpi("Providers", m.providers)}
-      ${kpi("Payers", m.payers)}
-      ${kpi("Median days to effective", m.medianTimeToEffectiveDays)}
-      ${kpi("Red SLA", m.redSla)}
-      ${kpi("Follow-ups due", state.followups.total)}
-      ${kpi("Renewals expired", n.expired)}
-      ${kpi("Weighted % of UCR", u.weightedPctOfUcr)}
+      ${kpi("Live clinics", counts?.clinics ?? clinics.length ?? m.offices)}
+      ${kpi("Live carriers", counts?.carriers ?? "—")}
+      ${kpi("Live plans", counts?.plans ?? "—")}
+      ${kpi("Live fee schedules", counts?.feeSchedules ?? "—")}
+      ${kpi("Active doctors", counts?.activeDoctors ?? "—")}
+      ${kpi("Active hygienists", counts?.activeHygienists ?? "—")}
+      ${kpi("Median days to effective", state.matrix.isLive ? m.medianTimeToEffectiveDays : "NOT LIVE")}
+      ${kpi("Weighted % of UCR", state.ucr.isLive ? u.weightedPctOfUcr : "NOT LIVE")}
     </div>
     <div class="card">
-      <h2>Wave 1 operating picture</h2>
+      <h2>Open Dental live feed ${statusBadge(state.live)}</h2>
+      <p>${escapeHtml(state.health.label)}</p>
+      <p>Clinic Registry: <strong>${state.health.clinicRegistryLive ? "LIVE" : "NOT LIVE"}</strong>. Last refresh: <strong>${state.health.lastRefreshedAt ?? "n/a"}</strong>.</p>
+      ${
+        clinics.length === 0
+          ? `<p class="empty">No live clinic rows are loaded.</p>`
+          : table(
+              ["Clinic", "Abbr", "City", "State", "Zip"],
+              clinics.map((clinic) => [clinic.name, clinic.abbr, clinic.city, clinic.state, clinic.zip]),
+            )
+      }
+    </div>
+    <div class="card">
+      <h2>Wave 1 operating picture ${statusBadge(state.matrix)}</h2>
+      <p>SLA matrix, CAQH dates, and payer anniversary calendars stay NOT LIVE until Insurance Grid, Compliance OS, and Google Sheets are wired.</p>
       <p>SLA target is a median time-to-effective of 75 days or less. Current median: <strong>${m.medianTimeToEffectiveDays ?? "n/a"}</strong> (${m.medianMeetsTarget ? "meets target" : "above target"}).</p>
       <p>Submitted-date completeness: <strong>${r.submittedDateCompletenessPct}%</strong>. Approved tracker rows missing from the active grid: <strong>${r.approvedMissingFromGrid}</strong>.</p>
       <p>California packet flags <strong>${state.packet.summary.upcomingAnniversaries30}</strong> anniversaries inside 30 days and <strong>${state.packet.summary.highRiskRedlines}</strong> high-risk redlines.</p>
     </div>
     <div class="card">
       <h2>Wave 2 internal pilots</h2>
-      <p class="demo-label">${escapeHtml(state.auditor.label)}</p>
-      <p>PPO auditor annualized leakage: <strong>${money(state.auditor.kpis.annualizedLeakage)}</strong> across ${state.auditor.offices.join(", ")}.</p>
-      <p>Credentialing watch production-stall risks: <strong>${state.watchSummary.counts.productionStallRisks}</strong>. Next-day eligibility checks: <strong>${state.eligibility.kpis.totalChecks}</strong> with <strong>${state.eligibility.kpis.unusedBenefits500}</strong> unused-benefit opportunities at $${state.eligibility.minRemaining}+.</p>
-      <p>10-office UCR optimizer estimated annual pure-margin lift: <strong>${money(state.optimizer.kpis.annualMarginLift)}</strong> at a ${state.optimizer.targetLiftPct}% target.</p>
-      <p>PPO drop-candidate plans: <strong>${state.profit.kpis.dropCandidates}</strong>. Conservative 35% attrition net annual impact: <strong>${money(state.profit.kpis.conservativeNetGain)}</strong>.</p>
-      <p>Payer outreach drafts pending approval: <strong>${state.outreach.kpis.drafts}</strong> across <strong>${state.outreach.kpis.triggered}</strong> triggered contracts. Nothing is auto-sent.</p>
+      <p>${statusBadge(state.auditor)} ${escapeHtml(state.auditor.label)}</p>
+      <p>PPO auditor annualized leakage: <strong>${state.auditor.isLive ? money(state.auditor.kpis.annualizedLeakage) : "NOT LIVE"}</strong> across ${state.auditor.offices.join(", ") || "no live offices"}.</p>
+      <p>${statusBadge(state.watch)} Credentialing watch production-stall risks: <strong>${state.watchSummary.counts.productionStallRisks}</strong>.</p>
+      <p>${statusBadge(state.eligibility)} Next-day eligibility checks: <strong>${state.eligibility.isLive ? state.eligibility.kpis.totalChecks : "NOT LIVE"}</strong>.</p>
+      <p>${statusBadge(state.optimizer)} UCR optimizer estimated annual pure-margin lift: <strong>${state.optimizer.isLive ? money(state.optimizer.kpis.annualMarginLift) : "NOT LIVE"}</strong>.</p>
+      <p>${statusBadge(state.profit)} PPO drop-candidate plans: <strong>${state.profit.isLive ? state.profit.kpis.dropCandidates : "NOT LIVE"}</strong>. Conservative 35% attrition net annual impact: <strong>${state.profit.isLive ? money(state.profit.kpis.conservativeNetGain) : "NOT LIVE"}</strong>.</p>
+      <p>${statusBadge(state.outreach)} Payer outreach drafts pending approval: <strong>${state.outreach.kpis.drafts}</strong> across <strong>${state.outreach.kpis.triggered}</strong> triggered contracts. Nothing is auto-sent.</p>
     </div>
   `;
 }
@@ -125,6 +153,7 @@ function renderMatrix() {
   const offices = unique(state.matrix.rows.map((row) => row.office));
   const payers = unique(state.matrix.rows.map((row) => row.payer));
   $("matrix").innerHTML = `
+    ${statusBadge(state.matrix)}
     <div class="kpis">
       ${kpi("Green", state.matrix.sla.counts.green)}
       ${kpi("Yellow", state.matrix.sla.counts.yellow)}
@@ -187,6 +216,7 @@ function drawMatrixTable() {
 function renderReconcile() {
   const r = state.reconcile;
   $("reconcile").innerHTML = `
+    <span class="not-live-badge">NOT LIVE</span>
     <div class="kpis">
       ${kpi("Submitted-date completeness", `${r.submittedDateCompletenessPct}%`)}
       ${kpi("Approved missing from grid", r.approvedMissingFromGrid)}
@@ -205,6 +235,7 @@ function renderReconcile() {
 
 function renderFollowups() {
   $("followups").innerHTML = `
+    <span class="not-live-badge">NOT LIVE</span>
     <div class="kpis">
       ${kpi("Queue total", state.followups.total)}
       ${kpi("Overdue", state.followups.overdue)}
@@ -237,6 +268,7 @@ function renderFollowups() {
 function renderRenewals() {
   const k = state.renewals.kpis;
   $("renewals").innerHTML = `
+    ${statusBadge(state.renewals)}
     <div class="kpis">
       ${kpi("Expired", k.expired)}
       ${kpi("30-day", k.due30)}
@@ -265,6 +297,7 @@ function renderRenewals() {
 function renderUcr() {
   const rows = state.ucr.rows.filter((row) => row.pctOfUcr != null).slice(0, 12);
   $("ucr").innerHTML = `
+    ${statusBadge(state.ucr)}
     <div class="kpis">
       ${kpi("Median % of UCR", state.ucr.kpis.medianPctOfUcr)}
       ${kpi("Weighted % of UCR", state.ucr.kpis.weightedPctOfUcr)}
@@ -322,6 +355,7 @@ function renderUcr() {
 function renderPacket() {
   const p = state.packet;
   $("packet").innerHTML = `
+    <span class="not-live-badge">NOT LIVE</span>
     <div class="kpis">
       ${kpi("30-day anniversaries", p.summary.upcomingAnniversaries30)}
       ${kpi("60-day anniversaries", p.summary.upcomingAnniversaries60)}
@@ -345,6 +379,7 @@ function renderPacket() {
 function renderAuditor() {
   const a = state.auditor;
   $("auditor").innerHTML = `
+    ${statusBadge(a)}
     <p class="demo-label">${escapeHtml(a.label)}</p>
     <div class="kpis">
       ${kpi("Pilot offices", a.offices.join(", "))}
@@ -399,6 +434,7 @@ function renderWatch() {
   const w = state.watch;
   const s = state.watchSummary;
   $("watch").innerHTML = `
+    ${statusBadge(w)}
     <p class="demo-label">${escapeHtml(w.label)}</p>
     <div class="kpis">
       ${kpi("Expired", s.counts.expired)}
@@ -446,6 +482,7 @@ function renderWatch() {
 function renderEligibility() {
   const e = state.eligibility;
   $("eligibility").innerHTML = `
+    ${statusBadge(e)}
     <p class="demo-label">${escapeHtml(e.label)}</p>
     <div class="kpis">
       ${kpi("Next-day checks", e.kpis.totalChecks)}
@@ -507,6 +544,7 @@ function renderEligibility() {
 function renderOptimizer() {
   const o = state.optimizer;
   $("optimizer").innerHTML = `
+    ${statusBadge(o)}
     <p class="demo-label">${escapeHtml(o.label)}</p>
     <div class="kpis">
       ${kpi("Offices", o.kpis.offices)}
@@ -560,6 +598,7 @@ function renderOptimizer() {
 function renderProfit() {
   const p = state.profit;
   $("profit").innerHTML = `
+    ${statusBadge(p)}
     <p class="demo-label">${escapeHtml(p.label)}</p>
     <div class="kpis">
       ${kpi("Plans", p.kpis.plans)}
@@ -637,6 +676,7 @@ function unique(values) {
 function renderOutreach() {
   const o = state.outreach;
   $("outreach").innerHTML = `
+    ${statusBadge(o)}
     <p class="demo-label">${escapeHtml(o.label)}</p>
     <div class="kpis">
       ${kpi("Triggered", o.kpis.triggered)}

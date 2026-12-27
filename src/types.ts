@@ -3,7 +3,9 @@
  * All identifiers used in fixtures are synthetic and labeled as such.
  */
 
-export type DataOrigin = "synthetic-demo" | "live";
+export type DataOrigin = "synthetic-demo" | "live" | "open-dental-live" | "not-live";
+
+export type ModuleDataStatus = "LIVE" | "NOT_LIVE";
 
 export type SlaBand = "green" | "yellow" | "red";
 
@@ -165,6 +167,8 @@ export interface MatrixResponse {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
   kpis: {
     providers: number;
     offices: number;
@@ -229,6 +233,8 @@ export interface RenewalsResponse {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
   kpis: {
     total: number;
     expired: number;
@@ -289,6 +295,8 @@ export interface BenchmarkingResponse {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
   state: string | null;
   kpis: {
     cdtCodes: number;
@@ -338,6 +346,8 @@ export interface RenegotiationPacket {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus?: ModuleDataStatus;
+  isLive?: boolean;
   state: string;
   generatedAt: string;
   summary: {
@@ -355,6 +365,16 @@ export interface RenegotiationPacket {
   markdown: string;
 }
 
+export interface OpenDentalCountsResponse {
+  clinics: number;
+  carriers: number;
+  plans: number;
+  feeSchedules: number;
+  fees: number;
+  activeDoctors: number;
+  activeHygienists: number;
+}
+
 export interface HealthResponse {
   status: "ok";
   service: string;
@@ -364,6 +384,23 @@ export interface HealthResponse {
   label: string;
   asOf: string;
   openDentalConfigured: boolean;
+  openDentalLive: boolean;
+  openDentalCounts: OpenDentalCountsResponse | null;
+  clinicRegistryConfigured: boolean;
+  clinicRegistryLive: boolean;
+  lastRefreshedAt: string | null;
+  moduleDataStatus: Record<string, ModuleDataStatus>;
+}
+
+export interface FreshnessResponse {
+  status: "fresh" | "stale" | "degraded";
+  origin: DataOrigin;
+  synthetic: boolean;
+  openDentalConfigured: boolean;
+  openDentalLive: boolean;
+  lastRefreshedAt: string | null;
+  ageSeconds: number | null;
+  openDentalCounts: OpenDentalCountsResponse | null;
 }
 
 export const DEFAULT_PPO_PILOT_OFFICES = ["Riverpark", "Camarillo", "Oxnard", "Encino"] as const;
@@ -485,6 +522,8 @@ export interface PpoAuditorResponse extends PpoAuditorResult {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
   strippedPhiColumns: string[];
   issues: ParseIssue[];
 }
@@ -534,6 +573,8 @@ export interface CredentialingWatchResponse {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
   kpis: {
     total: number;
     expired: number;
@@ -553,6 +594,8 @@ export interface CredentialingWatchSummary {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus?: ModuleDataStatus;
+  isLive?: boolean;
   counts: {
     total: number;
     expired: number;
@@ -646,6 +689,8 @@ export interface EligibilityPrecheckResponse extends EligibilityPrecheckResult {
   asOf: string;
   nextDay: string;
   openDentalConfigured: boolean;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
   strippedPhiColumns: string[];
   issues: ParseIssue[];
 }
@@ -786,6 +831,9 @@ export interface UcrOptimizerResponse extends UcrOptimizerResult {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
+  zipPercentilesLive: boolean;
   strippedPhiColumns: string[];
   issues: ParseIssue[];
 }
@@ -873,6 +921,9 @@ export interface PpoProfitabilityResponse extends PpoProfitabilityResult {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
+  chairHoursLive: boolean;
   strippedPhiColumns: string[];
   issues: ParseIssue[];
 }
@@ -951,6 +1002,8 @@ export interface PayerOutreachResponse extends PayerOutreachResult {
   synthetic: boolean;
   label: string;
   asOf: string;
+  dataStatus: ModuleDataStatus;
+  isLive: boolean;
   strippedPhiColumns: string[];
   issues: ParseIssue[];
 }
