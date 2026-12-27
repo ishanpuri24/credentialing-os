@@ -108,7 +108,7 @@ npm start
 ## Railway deployment
 
 1. Create a Railway service from this repository.
-2. Railway Nixpacks installs Node, runs `npm ci && npm run build`, and starts `npm start`.
+2. Railway Nixpacks installs Node with `npm ci`, then runs `npm run build` and starts `npm start`.
 3. Set `PORT` automatically; the process binds `0.0.0.0`.
 4. Health check path: `/api/health`.
 5. Leave live path variables unset to demo on synthetic data, or mount/export live files and set the path variables above.
