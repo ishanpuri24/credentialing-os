@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildSyntheticDemo, SYNTHETIC_LABEL } from "../src/fixtures/synthetic-demo.js";
+import { buildWave2SyntheticDemo, WAVE2_SYNTHETIC_LABEL } from "../src/fixtures/wave2-demo.js";
 import { AS_OF } from "./helpers.js";
 
 describe("synthetic data hygiene", () => {
@@ -20,5 +21,19 @@ describe("synthetic data hygiene", () => {
     expect(demo.caqh.every((row) => row.npi.startsWith("SYN-NPI-"))).toBe(true);
     expect(JSON.stringify(demo.complianceOsFeed)).toContain("SYN-LIC-");
     expect(JSON.stringify(demo.complianceOsFeed)).toContain("SYN-DEA-");
+  });
+
+  it("keeps Wave 2 pilot fixtures synthetic and free of patient identifiers", () => {
+    const wave2 = buildWave2SyntheticDemo(AS_OF);
+    const blob = JSON.stringify(wave2);
+    expect(WAVE2_SYNTHETIC_LABEL).toContain("SYNTHETIC DEMO DATA");
+    expect(wave2.offices).toEqual(["Riverpark", "Camarillo", "Oxnard", "Encino"]);
+    expect(blob).not.toMatch(/\b\d{10}\b/);
+    expect(blob).not.toMatch(/patientName|dateOfBirth|"ssn"|patient name/i);
+    expect(wave2.eobLines.every((line) => line.claimLineId.startsWith("SYN-LINE-"))).toBe(true);
+    expect(wave2.eligibility.every((row) => row.apptToken.startsWith("SYN-APPT-") && row.chartToken.startsWith("SYN-CHART-"))).toBe(
+      true,
+    );
+    expect(wave2.gridRows.every((row) => row.NPI?.startsWith("SYN-NPI-"))).toBe(true);
   });
 });

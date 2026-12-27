@@ -363,4 +363,289 @@ export interface HealthResponse {
   synthetic: boolean;
   label: string;
   asOf: string;
+  openDentalConfigured: boolean;
+}
+
+export const DEFAULT_PPO_PILOT_OFFICES = ["Riverpark", "Camarillo", "Oxnard", "Encino"] as const;
+
+export type UnderpaymentClass = "systematic" | "one-off" | "none";
+
+export type WatchCategory = "caqh" | "ppo-enrollment" | "state-license" | "dea" | "malpractice";
+
+export type ProviderRole = "associate" | "specialist" | "general";
+
+export type CoverageStatus = "ACTIVE" | "LAPSED" | "PENDING_VERIFICATION" | "SELF_PAY";
+
+export interface EobEraLine {
+  claimLineId: string;
+  office: string;
+  payer: string;
+  planType: PlanType;
+  cdtCode: string;
+  billedFee: number;
+  postedPaidAmount: number;
+  serviceMonth: string;
+  sourceRow: number;
+}
+
+export interface PpoFeeScheduleRow {
+  payer: string;
+  planType: PlanType;
+  cdtCode: string;
+  contractedFee: number | null;
+  ucrFee: number | null;
+  office: string | null;
+}
+
+export interface UnderpaymentLineResult {
+  claimLineId: string;
+  office: string;
+  payer: string;
+  planType: PlanType;
+  cdtCode: string;
+  billedFee: number;
+  postedPaidAmount: number;
+  contractedFee: number | null;
+  expectedFee: number | null;
+  variance: number | null;
+  underpaid: boolean;
+  serviceMonth: string;
+  flags: Array<"missing-contracted-fee" | "underpaid" | "overpaid" | "paid-as-contracted">;
+}
+
+export interface UnderpaymentAggregate {
+  payer: string;
+  cdtCode: string;
+  office: string;
+  lineCount: number;
+  underpaidCount: number;
+  totalContracted: number;
+  totalPaid: number;
+  totalVariance: number;
+  avgVariance: number;
+  classification: UnderpaymentClass;
+}
+
+export interface SystematicUnderpayment {
+  payer: string;
+  cdtCode: string;
+  office: string;
+  underpaidCount: number;
+  lineCount: number;
+  underpaymentRate: number;
+  totalVariance: number;
+  classification: UnderpaymentClass;
+  reason: string;
+}
+
+export interface LeakageEstimate {
+  key: string;
+  observedLeakage: number;
+  annualizedLeakage: number;
+  serviceMonths: number;
+}
+
+export interface PpoRenegotiationTarget {
+  rank: number;
+  payer: string;
+  cdtCode: string;
+  office: string;
+  systematicLeakageAnnualized: number;
+  contractedVsUcrGap: number;
+  combinedScore: number;
+  contractedFee: number | null;
+  ucrFee: number | null;
+}
+
+export interface PpoAuditorResult {
+  offices: string[];
+  kpis: {
+    lineCount: number;
+    underpaidLines: number;
+    systematicGroups: number;
+    oneOffGroups: number;
+    observedLeakage: number;
+    annualizedLeakage: number;
+    renegotiationTargets: number;
+  };
+  lines: UnderpaymentLineResult[];
+  aggregates: UnderpaymentAggregate[];
+  systematic: SystematicUnderpayment[];
+  oneOffs: SystematicUnderpayment[];
+  leakage: {
+    byPayer: LeakageEstimate[];
+    byCdt: LeakageEstimate[];
+    byOffice: LeakageEstimate[];
+  };
+  renegotiationTargets: PpoRenegotiationTarget[];
+}
+
+export interface PpoAuditorResponse extends PpoAuditorResult {
+  origin: DataOrigin;
+  synthetic: boolean;
+  label: string;
+  asOf: string;
+  strippedPhiColumns: string[];
+  issues: ParseIssue[];
+}
+
+export interface CredentialingWatchItem {
+  id: string;
+  provider: string;
+  npi: string;
+  specialty: string;
+  role: ProviderRole;
+  office: string | null;
+  category: WatchCategory;
+  subject: string;
+  payer: string | null;
+  dueDate: string | null;
+  daysUntilDue: number | null;
+  daysPending: number | null;
+  alertTier: AlertTier;
+  stallBand: SlaBand | null;
+  overdueFollowUp: boolean;
+  productionStallRisk: boolean;
+  riskScore: number;
+  recommendedAction: string;
+  notes: string;
+}
+
+export interface ProductionStallRisk {
+  rank: number;
+  provider: string;
+  specialty: string;
+  role: ProviderRole;
+  office: string | null;
+  category: WatchCategory;
+  subject: string;
+  payer: string | null;
+  alertTier: AlertTier;
+  stallBand: SlaBand | null;
+  daysUntilDue: number | null;
+  daysPending: number | null;
+  riskScore: number;
+  recommendedAction: string;
+  payerImpact: string;
+}
+
+export interface CredentialingWatchResponse {
+  origin: DataOrigin;
+  synthetic: boolean;
+  label: string;
+  asOf: string;
+  kpis: {
+    total: number;
+    expired: number;
+    due30: number;
+    due60: number;
+    due90: number;
+    stalledYellow: number;
+    stalledRed: number;
+    overdueFollowUp: number;
+    productionStallRisks: number;
+  };
+  items: CredentialingWatchItem[];
+}
+
+export interface CredentialingWatchSummary {
+  origin: DataOrigin;
+  synthetic: boolean;
+  label: string;
+  asOf: string;
+  counts: {
+    total: number;
+    expired: number;
+    due30: number;
+    due60: number;
+    due90: number;
+    stalledYellow: number;
+    stalledRed: number;
+    overdueFollowUp: number;
+    productionStallRisks: number;
+    byCategory: Record<WatchCategory, number>;
+  };
+  topProductionStallRisks: ProductionStallRisk[];
+}
+
+export interface EligibilityPrecheckRecord {
+  apptToken: string;
+  chartToken: string;
+  office: string;
+  appointmentDate: string;
+  appointmentTime: string;
+  providerRole: string;
+  payer: string;
+  planType: PlanType | "Self-Pay";
+  coverageStatus: CoverageStatus;
+  annualMax: number;
+  usedBenefits: number;
+  remainingBenefits: number;
+  deductibleTotal: number;
+  deductibleMet: number;
+  pendingTreatmentValue: number | null;
+  sourceRow: number;
+}
+
+export interface FrontDeskChecklistItem {
+  apptToken: string;
+  chartToken: string;
+  office: string;
+  appointmentDate: string;
+  appointmentTime: string;
+  payer: string;
+  coverageStatus: CoverageStatus;
+  checklist: string[];
+}
+
+export interface UnusedBenefitsOpportunity {
+  rank: number;
+  apptToken: string;
+  chartToken: string;
+  office: string;
+  appointmentDate: string;
+  appointmentTime: string;
+  payer: string;
+  remainingBenefits: number;
+  pendingTreatmentValue: number | null;
+  conversionScore: number;
+}
+
+export interface EligibilityOfficeKpis {
+  office: string;
+  totalChecks: number;
+  lapsedCoverage: number;
+  unverifiedCoverage: number;
+  unusedBenefits500: number;
+  remainingBenefitsPool: number;
+  deductibleMet: number;
+}
+
+export interface EligibilityPrecheckResult {
+  offices: string[];
+  minRemaining: number;
+  kpis: {
+    totalChecks: number;
+    lapsedCoverage: number;
+    unverifiedCoverage: number;
+    unusedBenefits500: number;
+    remainingBenefitsPool: number;
+    deductibleMet: number;
+  };
+  byOffice: EligibilityOfficeKpis[];
+  frontDeskQueue: FrontDeskChecklistItem[];
+  unusedBenefits: UnusedBenefitsOpportunity[];
+  unusedBenefitsByOffice: Array<{ office: string; opportunities: UnusedBenefitsOpportunity[] }>;
+  records: EligibilityPrecheckRecord[];
+}
+
+export interface EligibilityPrecheckResponse extends EligibilityPrecheckResult {
+  origin: DataOrigin;
+  synthetic: boolean;
+  label: string;
+  asOf: string;
+  nextDay: string;
+  openDentalConfigured: boolean;
+  strippedPhiColumns: string[];
+  issues: ParseIssue[];
 }

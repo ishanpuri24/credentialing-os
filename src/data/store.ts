@@ -1,29 +1,53 @@
 import { readFileSync } from "node:fs";
 import {
   adaptComplianceOsFeed,
+  adaptEligibilityJson,
+  adaptEobEraCsv,
+  adaptEobEraJson,
   adaptEnrollmentTrackerCsv,
   adaptEnrollmentTrackerJson,
   adaptInsuranceGridCsv,
   adaptInsuranceGridJson,
+  createOpenDentalAdapter,
+  isOpenDentalConfigured,
 } from "../adapters/index.js";
 import { todayIso } from "../dates.js";
 import { benchmarkFees, buildUpliftScenarios, summarizeBenchmark } from "../engines/benchmarking.js";
+import {
+  buildCredentialingWatch,
+  filterCredentialingWatch,
+  summarizeCredentialingWatch,
+} from "../engines/credentialing-watch.js";
+import { DEFAULT_UNUSED_BENEFITS_THRESHOLD, nextDayIso, runEligibilityPrecheck } from "../engines/eligibility-precheck.js";
+import { auditPpoUnderpayments, resolvePilotOffices } from "../engines/ppo-underpayment-auditor.js";
 import { reconcileTrackerVsGrid } from "../engines/reconciliation.js";
 import { buildRenegotiationPacket } from "../engines/renegotiation.js";
 import { buildRenewalTracker } from "../engines/renewals.js";
 import { buildFollowUpQueue, buildMatrixRows, summarizeSla } from "../engines/sla-aging.js";
 import { SYNTHETIC_LABEL, buildSyntheticDemo } from "../fixtures/synthetic-demo.js";
+import {
+  WAVE2_SYNTHETIC_LABEL,
+  buildPpoFeeScheduleFromContracted,
+  buildWave2SyntheticDemo,
+} from "../fixtures/wave2-demo.js";
 import type {
   BenchmarkingResponse,
   CaqhRecord,
   ContractedFee,
+  CredentialingWatchResponse,
+  CredentialingWatchSummary,
   DataOrigin,
+  EobEraLine,
+  EligibilityPrecheckRecord,
+  EligibilityPrecheckResponse,
   EnrollmentTrackerRow,
   FollowUpQueue,
   HealthResponse,
   InsuranceGridRow,
   MatrixResponse,
   PayerRecredentialingNotice,
+  PpoAuditorResponse,
+  PpoFeeScheduleRow,
   ReconciliationReport,
   RenegotiationPacket,
   RenewalsResponse,
@@ -48,6 +72,21 @@ export interface StoreSnapshot {
   contracted: ContractedFee[];
   calendar: ContractCalendarEntry[];
   redlines: RedlineFlag[];
+  eobLines: EobEraLine[];
+  eobIssues: ParseIssue[];
+  eobStrippedPhiColumns: string[];
+  ppoFees: PpoFeeScheduleRow[];
+  pilotOffices: string[];
+  eligibility: EligibilityPrecheckRecord[];
+  eligibilityIssues: ParseIssue[];
+  eligibilityStrippedPhiColumns: string[];
+  eligibilityOrigin: DataOrigin;
+  eligibilitySynthetic: boolean;
+  eligibilityLabel: string;
+  auditorOrigin: DataOrigin;
+  auditorSynthetic: boolean;
+  auditorLabel: string;
+  openDentalConfigured: boolean;
 }
 
 export interface StoreOptions {
@@ -64,29 +103,57 @@ export function loadStore(options: StoreOptions = {}): StoreSnapshot {
   if (liveGrid && liveTracker) {
     return loadLiveStore(env, asOf, liveGrid, liveTracker);
   }
-  return loadSyntheticStore(asOf);
+  return loadSyntheticStore(asOf, env);
 }
 
-export function loadSyntheticStore(asOf: string): StoreSnapshot {
+export function loadSyntheticStore(asOf: string, env: NodeJS.ProcessEnv = process.env): StoreSnapshot {
   const demo = buildSyntheticDemo(asOf);
+  const wave2 = buildWave2SyntheticDemo(asOf, demo.ucr);
   const grid = adaptInsuranceGridCsv(demo.gridCsv);
   const tracker = adaptEnrollmentTrackerCsv(demo.trackerCsv);
   const compliance = adaptComplianceOsFeed(demo.complianceOsFeed);
+  const pilotGrid = adaptInsuranceGridCsv(toCsv(wave2.gridRows, Object.keys(wave2.gridRows[0] ?? {})));
+  const pilotTracker = adaptEnrollmentTrackerCsv(toCsv(wave2.trackerRows, Object.keys(wave2.trackerRows[0] ?? {})));
+  const pilotCompliance = adaptComplianceOsFeed(wave2.complianceOsFeed);
+  const eligibility = adaptEligibilityJson(wave2.eligibility);
+
   return {
     origin: "synthetic-demo",
     synthetic: true,
     label: SYNTHETIC_LABEL,
     asOf,
-    grid: grid.rows,
-    tracker: tracker.rows,
-    issues: [...grid.issues, ...tracker.issues, ...compliance.issues],
-    caqh: demo.caqh,
-    compliance: compliance.rows,
-    payerNotices: demo.payerNotices,
+    grid: [...grid.rows, ...pilotGrid.rows],
+    tracker: [...tracker.rows, ...pilotTracker.rows],
+    issues: [
+      ...grid.issues,
+      ...tracker.issues,
+      ...compliance.issues,
+      ...pilotGrid.issues,
+      ...pilotTracker.issues,
+      ...pilotCompliance.issues,
+    ],
+    caqh: [...demo.caqh, ...wave2.caqh],
+    compliance: [...compliance.rows, ...pilotCompliance.rows],
+    payerNotices: [...demo.payerNotices, ...wave2.payerNotices],
     ucr: demo.ucr,
     contracted: demo.contracted,
     calendar: demo.calendar,
     redlines: demo.redlines,
+    eobLines: wave2.eobLines,
+    eobIssues: [],
+    eobStrippedPhiColumns: [],
+    ppoFees: mergeFeeSchedules(wave2.feeSchedule, buildPpoFeeScheduleFromContracted(demo.contracted, demo.ucr)),
+    pilotOffices: resolvePilotOffices(env.PPO_PILOT_OFFICES),
+    eligibility: eligibility.rows,
+    eligibilityIssues: eligibility.issues,
+    eligibilityStrippedPhiColumns: eligibility.strippedPhiColumns,
+    eligibilityOrigin: "synthetic-demo",
+    eligibilitySynthetic: true,
+    eligibilityLabel: WAVE2_SYNTHETIC_LABEL,
+    auditorOrigin: "synthetic-demo",
+    auditorSynthetic: true,
+    auditorLabel: WAVE2_SYNTHETIC_LABEL,
+    openDentalConfigured: isOpenDentalConfigured(env),
   };
 }
 
@@ -101,6 +168,19 @@ function loadLiveStore(
   const compliance = env.COMPLIANCE_OS_FEED_PATH
     ? adaptComplianceOsFeed(JSON.parse(readFileSync(env.COMPLIANCE_OS_FEED_PATH, "utf8")))
     : { rows: [], issues: [] };
+  const ucr = env.UCR_SCHEDULE_PATH ? (JSON.parse(readFileSync(env.UCR_SCHEDULE_PATH, "utf8")) as UcrFee[]) : [];
+  const contracted = env.FEE_SCHEDULE_PATH
+    ? (JSON.parse(readFileSync(env.FEE_SCHEDULE_PATH, "utf8")) as ContractedFee[])
+    : [];
+  const wave2 = buildWave2SyntheticDemo(asOf, ucr);
+  const eob = env.EOB_ERA_PATH
+    ? readEob(env.EOB_ERA_PATH)
+    : { rows: wave2.eobLines, issues: [], strippedPhiColumns: [] };
+  const openDental = createOpenDentalAdapter(env, (demoAsOf) =>
+    adaptEligibilityJson(buildWave2SyntheticDemo(demoAsOf, ucr).eligibility),
+  );
+  const eligibility = openDental.loadNextDayPrechecks(asOf);
+  const eligibilityLive = openDental.source === "open-dental-file";
 
   return {
     origin: "live",
@@ -113,12 +193,25 @@ function loadLiveStore(
     caqh: [],
     compliance: compliance.rows,
     payerNotices: [],
-    ucr: env.UCR_SCHEDULE_PATH ? (JSON.parse(readFileSync(env.UCR_SCHEDULE_PATH, "utf8")) as UcrFee[]) : [],
-    contracted: env.FEE_SCHEDULE_PATH
-      ? (JSON.parse(readFileSync(env.FEE_SCHEDULE_PATH, "utf8")) as ContractedFee[])
-      : [],
+    ucr,
+    contracted,
     calendar: [],
     redlines: [],
+    eobLines: eob.rows,
+    eobIssues: eob.issues,
+    eobStrippedPhiColumns: eob.strippedPhiColumns,
+    ppoFees: contracted.length > 0 ? buildPpoFeeScheduleFromContracted(contracted, ucr) : wave2.feeSchedule,
+    pilotOffices: resolvePilotOffices(env.PPO_PILOT_OFFICES),
+    eligibility: eligibility.rows,
+    eligibilityIssues: eligibility.issues,
+    eligibilityStrippedPhiColumns: eligibility.strippedPhiColumns,
+    eligibilityOrigin: eligibilityLive ? "live" : "synthetic-demo",
+    eligibilitySynthetic: !eligibilityLive,
+    eligibilityLabel: eligibilityLive ? "Live de-identified Open Dental eligibility feed" : WAVE2_SYNTHETIC_LABEL,
+    auditorOrigin: env.EOB_ERA_PATH ? "live" : "synthetic-demo",
+    auditorSynthetic: !env.EOB_ERA_PATH,
+    auditorLabel: env.EOB_ERA_PATH ? "Live de-identified EOB/ERA feed" : WAVE2_SYNTHETIC_LABEL,
+    openDentalConfigured: openDental.configured,
   };
 }
 
@@ -138,15 +231,24 @@ function readTracker(path: string) {
   return adaptEnrollmentTrackerCsv(raw);
 }
 
+function readEob(path: string) {
+  const raw = readFileSync(path, "utf8");
+  if (path.endsWith(".json")) {
+    return adaptEobEraJson(JSON.parse(raw) as unknown);
+  }
+  return adaptEobEraCsv(raw);
+}
+
 export function healthPayload(store: StoreSnapshot): HealthResponse {
   return {
     status: "ok",
     service: "credentialing-os",
-    version: "1.0.0",
+    version: "2.0.0",
     origin: store.origin,
     synthetic: store.synthetic,
     label: store.label,
     asOf: store.asOf,
+    openDentalConfigured: store.openDentalConfigured,
   };
 }
 
@@ -278,4 +380,162 @@ export function renegotiationPayload(store: StoreSnapshot, state: string): Reneg
     redlines: store.redlines,
     benchmarks,
   });
+}
+
+export function ppoAuditorPayload(
+  store: StoreSnapshot,
+  filters: { office?: string; payer?: string; minVariance?: number } = {},
+  overrides: { lines?: EobEraLine[]; feeSchedule?: PpoFeeScheduleRow[]; offices?: string[] } = {},
+): PpoAuditorResponse {
+  const offices = overrides.offices ?? store.pilotOffices;
+  const result = auditPpoUnderpayments({
+    lines: overrides.lines ?? store.eobLines,
+    feeSchedule: overrides.feeSchedule ?? store.ppoFees,
+    offices,
+    ...(filters.minVariance != null ? { minVariance: filters.minVariance } : {}),
+  });
+
+  let lines = result.lines;
+  let aggregates = result.aggregates;
+  let systematic = result.systematic;
+  let oneOffs = result.oneOffs;
+  let renegotiationTargets = result.renegotiationTargets;
+  if (filters.office) {
+    const office = filters.office.toLowerCase();
+    lines = lines.filter((row) => row.office.toLowerCase().includes(office));
+    aggregates = aggregates.filter((row) => row.office.toLowerCase().includes(office));
+    systematic = systematic.filter((row) => row.office.toLowerCase().includes(office));
+    oneOffs = oneOffs.filter((row) => row.office.toLowerCase().includes(office));
+    renegotiationTargets = renegotiationTargets.filter((row) => row.office.toLowerCase().includes(office));
+  }
+  if (filters.payer) {
+    const payer = filters.payer.toLowerCase();
+    lines = lines.filter((row) => row.payer.toLowerCase().includes(payer));
+    aggregates = aggregates.filter((row) => row.payer.toLowerCase().includes(payer));
+    systematic = systematic.filter((row) => row.payer.toLowerCase().includes(payer));
+    oneOffs = oneOffs.filter((row) => row.payer.toLowerCase().includes(payer));
+    renegotiationTargets = renegotiationTargets.filter((row) => row.payer.toLowerCase().includes(payer));
+  }
+
+  return {
+    origin: overrides.lines ? store.origin : store.auditorOrigin,
+    synthetic: overrides.lines ? store.synthetic : store.auditorSynthetic,
+    label: overrides.lines ? store.label : store.auditorLabel,
+    asOf: store.asOf,
+    strippedPhiColumns: store.eobStrippedPhiColumns,
+    issues: store.eobIssues,
+    ...result,
+    lines,
+    aggregates,
+    systematic,
+    oneOffs,
+    renegotiationTargets: renegotiationTargets.map((row, index) => ({ ...row, rank: index + 1 })),
+    kpis: {
+      ...result.kpis,
+      lineCount: lines.length,
+      underpaidLines: lines.filter((line) => line.underpaid).length,
+      systematicGroups: systematic.length,
+      oneOffGroups: oneOffs.length,
+      renegotiationTargets: renegotiationTargets.length,
+    },
+  };
+}
+
+export function credentialingWatchPayload(
+  store: StoreSnapshot,
+  filters: { tier?: string; category?: string; office?: string } = {},
+): CredentialingWatchResponse {
+  const items = filterCredentialingWatch(
+    buildCredentialingWatch({
+      asOf: store.asOf,
+      caqh: store.caqh,
+      compliance: store.compliance,
+      grid: store.grid,
+      tracker: store.tracker,
+      payerNotices: store.payerNotices,
+    }),
+    filters,
+  );
+  return {
+    origin: store.origin,
+    synthetic: store.synthetic,
+    label: store.label,
+    asOf: store.asOf,
+    kpis: {
+      total: items.length,
+      expired: items.filter((item) => item.alertTier === "EXPIRED").length,
+      due30: items.filter((item) => item.alertTier === "30-day").length,
+      due60: items.filter((item) => item.alertTier === "60-day").length,
+      due90: items.filter((item) => item.alertTier === "90-day").length,
+      stalledYellow: items.filter((item) => item.stallBand === "yellow").length,
+      stalledRed: items.filter((item) => item.stallBand === "red").length,
+      overdueFollowUp: items.filter((item) => item.overdueFollowUp).length,
+      productionStallRisks: items.filter((item) => item.productionStallRisk).length,
+    },
+    items,
+  };
+}
+
+export function credentialingWatchSummaryPayload(store: StoreSnapshot): CredentialingWatchSummary {
+  const items = buildCredentialingWatch({
+    asOf: store.asOf,
+    caqh: store.caqh,
+    compliance: store.compliance,
+    grid: store.grid,
+    tracker: store.tracker,
+    payerNotices: store.payerNotices,
+  });
+  return summarizeCredentialingWatch(items, {
+    origin: store.origin,
+    synthetic: store.synthetic,
+    label: store.label,
+    asOf: store.asOf,
+  });
+}
+
+export function eligibilityPrecheckPayload(
+  store: StoreSnapshot,
+  filters: { office?: string; status?: string; minRemaining?: number } = {},
+  records?: EligibilityPrecheckRecord[],
+): EligibilityPrecheckResponse {
+  const minRemaining = filters.minRemaining ?? DEFAULT_UNUSED_BENEFITS_THRESHOLD;
+  const result = runEligibilityPrecheck({
+    records: records ?? store.eligibility,
+    asOf: store.asOf,
+    offices: store.pilotOffices,
+    minRemaining,
+    applyMinRemainingFilter: filters.minRemaining != null,
+    ...(filters.office ? { office: filters.office } : {}),
+    ...(filters.status ? { status: filters.status } : {}),
+  });
+  return {
+    origin: records ? store.origin : store.eligibilityOrigin,
+    synthetic: records ? store.synthetic : store.eligibilitySynthetic,
+    label: records ? store.label : store.eligibilityLabel,
+    asOf: store.asOf,
+    nextDay: nextDayIso(store.asOf),
+    openDentalConfigured: store.openDentalConfigured,
+    strippedPhiColumns: store.eligibilityStrippedPhiColumns,
+    issues: store.eligibilityIssues,
+    ...result,
+  };
+}
+
+function mergeFeeSchedules(primary: PpoFeeScheduleRow[], secondary: PpoFeeScheduleRow[]): PpoFeeScheduleRow[] {
+  const map = new Map<string, PpoFeeScheduleRow>();
+  for (const row of [...secondary, ...primary]) {
+    map.set(`${row.payer}|${row.cdtCode}|${row.office ?? ""}`, row);
+  }
+  return [...map.values()];
+}
+
+function toCsv(rows: Record<string, string>[], headers: string[]): string {
+  if (headers.length === 0) return "";
+  const escape = (value: string) => {
+    if (/[",\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+    return value;
+  };
+  return [headers.join(","), ...rows.map((row) => headers.map((header) => escape(row[header] ?? "")).join(","))].join(
+    "\n",
+  );
 }

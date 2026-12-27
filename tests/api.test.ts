@@ -47,5 +47,155 @@ describe("HTTP API", () => {
     const response = await request(app).get("/");
     expect(response.status).toBe(200);
     expect(response.text).toContain("Payer & Credentialing OS");
+    expect(response.text).toContain("PPO Underpayment Auditor (4-Office Pilot)");
+    expect(response.text).toContain("Credentialing & Expiration Watch");
+    expect(response.text).toContain("Next-Day Eligibility Pre-Check (4-Office Pilot)");
+  });
+
+  it("serves Wave 2 PPO auditor filters and compare", async () => {
+    const auditor = await request(app).get("/api/pilots/ppo-auditor");
+    const riverpark = await request(app).get("/api/pilots/ppo-auditor").query({ office: "Riverpark" });
+    const delta = await request(app).get("/api/pilots/ppo-auditor").query({ payer: "Delta" });
+    const variance = await request(app).get("/api/pilots/ppo-auditor").query({ minVariance: 20 });
+
+    expect(auditor.status).toBe(200);
+    expect(auditor.body.synthetic).toBe(true);
+    expect(auditor.body.offices).toEqual(["Riverpark", "Camarillo", "Oxnard", "Encino"]);
+    expect(auditor.body.systematic.length).toBeGreaterThan(0);
+    expect(riverpark.body.lines.every((row: { office: string }) => row.office === "Riverpark")).toBe(true);
+    expect(delta.body.lines.every((row: { payer: string }) => row.payer.includes("Delta"))).toBe(true);
+    expect(variance.body.lines.every((row: { variance: number | null }) => (row.variance ?? 0) >= 20)).toBe(true);
+
+    const compare = await request(app)
+      .post("/api/pilots/ppo-auditor/compare")
+      .send({
+        lines: [
+          {
+            claimLineId: "SYN-LINE-8001",
+            office: "Oxnard",
+            payer: "Aetna",
+            planType: "PPO",
+            cdtCode: "D4341",
+            billedFee: 312,
+            postedPaidAmount: 160,
+            serviceMonth: "2026-05",
+          },
+        ],
+        feeSchedule: [{ payer: "Aetna", cdtCode: "D4341", contractedFee: 237.12, ucrFee: 312 }],
+      });
+    expect(compare.status).toBe(200);
+    expect(compare.body.lines[0].underpaid).toBe(true);
+
+    const rejected = await request(app)
+      .post("/api/pilots/ppo-auditor/compare")
+      .send({
+        lines: [
+          {
+            claimLineId: "SYN-LINE-8002",
+            office: "Encino",
+            payer: "MetLife",
+            cdtCode: "D2740",
+            billedFee: 1480,
+            postedPaidAmount: 980,
+            serviceMonth: "2026-05",
+            patientName: "REDACT-ME",
+            dob: "1900-01-01",
+            ssn: "SYN-SSN-TEST",
+          },
+        ],
+      });
+    expect(rejected.status).toBe(400);
+    expect(JSON.stringify(rejected.body)).not.toContain("REDACT-ME");
+  });
+
+  it("serves credentialing watch filters and executive summary", async () => {
+    const watch = await request(app).get("/api/pilots/credentialing-watch");
+    const expired = await request(app).get("/api/pilots/credentialing-watch").query({ tier: "EXPIRED" });
+    const licenses = await request(app).get("/api/pilots/credentialing-watch").query({ category: "state-license" });
+    const office = await request(app).get("/api/pilots/credentialing-watch").query({ office: "Oxnard" });
+    const summary = await request(app).get("/api/pilots/credentialing-watch/summary");
+
+    expect(watch.body.items.length).toBeGreaterThan(10);
+    expect(expired.body.items.every((item: { alertTier: string }) => item.alertTier === "EXPIRED")).toBe(true);
+    expect(licenses.body.items.every((item: { category: string }) => item.category === "state-license")).toBe(true);
+    expect(office.body.items.every((item: { office: string | null }) => (item.office ?? "").includes("Oxnard"))).toBe(
+      true,
+    );
+    expect(summary.body.counts.productionStallRisks).toBeGreaterThan(0);
+    expect(summary.body.topProductionStallRisks[0].recommendedAction).toBeTruthy();
+  });
+
+  it("serves eligibility pre-check filters and rejects PHI batches", async () => {
+    const all = await request(app).get("/api/pilots/eligibility-precheck");
+    const lapsed = await request(app).get("/api/pilots/eligibility-precheck").query({ status: "LAPSED" });
+    const office = await request(app).get("/api/pilots/eligibility-precheck").query({ office: "Camarillo" });
+    const remaining = await request(app).get("/api/pilots/eligibility-precheck").query({ minRemaining: 1000 });
+
+    expect(all.status).toBe(200);
+    expect(all.body.minRemaining).toBe(500);
+    expect(all.body.kpis.unusedBenefits500).toBeGreaterThan(0);
+    expect(all.body.frontDeskQueue.length).toBeGreaterThan(0);
+    expect(lapsed.body.records.every((row: { coverageStatus: string }) => row.coverageStatus === "LAPSED")).toBe(true);
+    expect(office.body.records.every((row: { office: string }) => row.office === "Camarillo")).toBe(true);
+    expect(remaining.body.records.every((row: { remainingBenefits: number }) => row.remainingBenefits >= 1000)).toBe(
+      true,
+    );
+    expect(JSON.stringify(all.body)).not.toMatch(/patientName|"dob"|ssn/i);
+
+    const run = await request(app)
+      .post("/api/pilots/eligibility-precheck/run")
+      .send({
+        records: [
+          {
+            apptToken: "SYN-APPT-777",
+            chartToken: "SYN-CHART-777",
+            office: "Riverpark",
+            appointmentDate: "2026-06-16",
+            appointmentTime: "08:00",
+            providerRole: "associate",
+            payer: "Delta Dental",
+            planType: "PPO",
+            coverageStatus: "LAPSED",
+            annualMax: 1500,
+            usedBenefits: 200,
+            remainingBenefits: 1300,
+            deductibleTotal: 50,
+            deductibleMet: 0,
+            pendingTreatmentValue: 400,
+          },
+        ],
+      });
+    expect(run.status).toBe(200);
+    expect(run.body.frontDeskQueue).toHaveLength(1);
+    expect(run.body.unusedBenefits).toHaveLength(0);
+
+    const rejected = await request(app)
+      .post("/api/pilots/eligibility-precheck/run")
+      .send({
+        records: [
+          {
+            apptToken: "SYN-APPT-778",
+            chartToken: "SYN-CHART-778",
+            office: "Encino",
+            appointmentDate: "2026-06-16",
+            appointmentTime: "09:00",
+            providerRole: "associate",
+            payer: "Aetna",
+            planType: "PPO",
+            coverageStatus: "ACTIVE",
+            annualMax: 1500,
+            usedBenefits: 0,
+            remainingBenefits: 1500,
+            deductibleTotal: 50,
+            deductibleMet: 50,
+            patientName: "REDACT-ME",
+            phone: "SYN-PHONE",
+            email: "redact@example.invalid",
+          },
+        ],
+      });
+    expect(rejected.status).toBe(400);
+    expect(JSON.stringify(rejected.body)).not.toContain("REDACT-ME");
+    expect(JSON.stringify(rejected.body)).not.toContain("redact@example.invalid");
   });
 });

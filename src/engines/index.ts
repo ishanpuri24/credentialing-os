@@ -8,3 +8,15 @@ export {
 } from "./renewals.js";
 export { benchmarkFees, buildUpliftScenarios, summarizeBenchmark } from "./benchmarking.js";
 export { buildRenegotiationPacket, renderPacketMarkdown } from "./renegotiation.js";
+export {
+  auditPpoUnderpayments,
+  classifyUnderpaymentGroup,
+  resolvePilotOffices,
+} from "./ppo-underpayment-auditor.js";
+export {
+  buildCredentialingWatch,
+  filterCredentialingWatch,
+  providerRoleForSpecialty,
+  summarizeCredentialingWatch,
+} from "./credentialing-watch.js";
+export { DEFAULT_UNUSED_BENEFITS_THRESHOLD, nextDayIso, runEligibilityPrecheck } from "./eligibility-precheck.js";

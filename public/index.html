@@ -16,9 +16,9 @@
     <div class="banner" id="banner">Loading synthetic demo status…</div>
     <header class="top">
       <div>
-        <p class="eyebrow">Clove Dental · Wave 1</p>
+        <p class="eyebrow">Clove Dental · Wave 2</p>
         <h1>Payer & Credentialing OS</h1>
-        <p class="lede">Provider × location × payer matrix, renewals, UCR benchmarking, and California renegotiation packets.</p>
+        <p class="lede">Wave 1 operations plus internal 4-office pilots for PPO underpayment, credentialing watch, and next-day eligibility pre-check.</p>
       </div>
       <div class="asof" id="asof"></div>
     </header>
@@ -31,6 +31,9 @@
       <button class="tab" data-tab="renewals">Renewals</button>
       <button class="tab" data-tab="ucr">UCR Benchmark</button>
       <button class="tab" data-tab="packet">CA Packet</button>
+      <button class="tab" data-tab="auditor">PPO Underpayment Auditor (4-Office Pilot)</button>
+      <button class="tab" data-tab="watch">Credentialing & Expiration Watch</button>
+      <button class="tab" data-tab="eligibility">Next-Day Eligibility Pre-Check (4-Office Pilot)</button>
     </nav>
 
     <main>
@@ -41,11 +44,15 @@
       <section id="renewals" class="panel"></section>
       <section id="ucr" class="panel"></section>
       <section id="packet" class="panel"></section>
+      <section id="auditor" class="panel"></section>
+      <section id="watch" class="panel"></section>
+      <section id="eligibility" class="panel"></section>
     </main>
 
     <footer>
       Credentialing OS consumes Compliance OS license/DEA feeds and does not replace Compliance OS ownership.
-      All built-in records are synthetic demo data.
+      Wave 2 pilots are internal-only. Eligibility pre-check never sends patient-facing messages.
+      All built-in records are synthetic demo data with de-identified tokens only.
     </footer>
     <script src="/app.js" type="module"></script>
   </body>

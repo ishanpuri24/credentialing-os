@@ -5,6 +5,10 @@ const state = {
   renewals: null,
   ucr: null,
   packet: null,
+  auditor: null,
+  watch: null,
+  watchSummary: null,
+  eligibility: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -19,7 +23,7 @@ document.querySelectorAll(".tab").forEach((button) => {
 });
 
 async function load() {
-  const [health, matrix, reconcile, followups, renewals, ucr, packet] = await Promise.all([
+  const [health, matrix, reconcile, followups, renewals, ucr, packet, auditor, watch, watchSummary, eligibility] = await Promise.all([
     get("/api/health"),
     get("/api/matrix"),
     get("/api/matrix/reconcile"),
@@ -27,6 +31,10 @@ async function load() {
     get("/api/renewals"),
     get("/api/benchmarking/ucr?state=CA"),
     get("/api/renegotiation/packets/CA"),
+    get("/api/pilots/ppo-auditor"),
+    get("/api/pilots/credentialing-watch"),
+    get("/api/pilots/credentialing-watch/summary"),
+    get("/api/pilots/eligibility-precheck"),
   ]);
 
   $("banner").textContent = health.label;
@@ -37,6 +45,10 @@ async function load() {
   state.renewals = renewals;
   state.ucr = ucr;
   state.packet = packet;
+  state.auditor = auditor;
+  state.watch = watch;
+  state.watchSummary = watchSummary;
+  state.eligibility = eligibility;
   renderAll();
 }
 
@@ -54,6 +66,9 @@ function renderAll() {
   renderRenewals();
   renderUcr();
   renderPacket();
+  renderAuditor();
+  renderWatch();
+  renderEligibility();
 }
 
 function kpi(label, value) {
@@ -81,6 +96,12 @@ function renderOverview() {
       <p>SLA target is a median time-to-effective of 75 days or less. Current median: <strong>${m.medianTimeToEffectiveDays ?? "n/a"}</strong> (${m.medianMeetsTarget ? "meets target" : "above target"}).</p>
       <p>Submitted-date completeness: <strong>${r.submittedDateCompletenessPct}%</strong>. Approved tracker rows missing from the active grid: <strong>${r.approvedMissingFromGrid}</strong>.</p>
       <p>California packet flags <strong>${state.packet.summary.upcomingAnniversaries30}</strong> anniversaries inside 30 days and <strong>${state.packet.summary.highRiskRedlines}</strong> high-risk redlines.</p>
+    </div>
+    <div class="card">
+      <h2>Wave 2 internal pilots</h2>
+      <p class="demo-label">${escapeHtml(state.auditor.label)}</p>
+      <p>PPO auditor annualized leakage: <strong>${money(state.auditor.kpis.annualizedLeakage)}</strong> across ${state.auditor.offices.join(", ")}.</p>
+      <p>Credentialing watch production-stall risks: <strong>${state.watchSummary.counts.productionStallRisks}</strong>. Next-day eligibility checks: <strong>${state.eligibility.kpis.totalChecks}</strong> with <strong>${state.eligibility.kpis.unusedBenefits500}</strong> unused-benefit opportunities at $${state.eligibility.minRemaining}+.</p>
     </div>
   `;
 }
@@ -306,6 +327,168 @@ function renderPacket() {
   `;
 }
 
+function renderAuditor() {
+  const a = state.auditor;
+  $("auditor").innerHTML = `
+    <p class="demo-label">${escapeHtml(a.label)}</p>
+    <div class="kpis">
+      ${kpi("Pilot offices", a.offices.join(", "))}
+      ${kpi("Underpaid lines", a.kpis.underpaidLines)}
+      ${kpi("Systematic groups", a.kpis.systematicGroups)}
+      ${kpi("One-off groups", a.kpis.oneOffGroups)}
+      ${kpi("Annualized leakage", money(a.kpis.annualizedLeakage))}
+    </div>
+    <div class="card">
+      <h2>PPO Underpayment Auditor (4-Office Pilot)</h2>
+      <p>Compares de-identified posted EOB/ERA amounts with contracted PPO fees. No patient identifiers.</p>
+      ${table(
+        ["Class", "Payer", "CDT", "Office", "Underpaid", "Lines", "Variance", "Reason"],
+        [...a.systematic, ...a.oneOffs].map((row) => [
+          row.classification,
+          row.payer,
+          row.cdtCode,
+          row.office,
+          row.underpaidCount,
+          row.lineCount,
+          money(row.totalVariance),
+          row.reason,
+        ]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Top renegotiation targets</h2>
+      ${table(
+        ["Rank", "Payer", "CDT", "Office", "Systematic leakage", "UCR gap", "Score"],
+        a.renegotiationTargets.slice(0, 12).map((row) => [
+          row.rank,
+          row.payer,
+          row.cdtCode,
+          row.office,
+          money(row.systematicLeakageAnnualized),
+          money(row.contractedVsUcrGap),
+          money(row.combinedScore),
+        ]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Annualized leakage by office</h2>
+      ${table(
+        ["Office", "Observed", "Annualized", "Months"],
+        a.leakage.byOffice.map((row) => [row.key, money(row.observedLeakage), money(row.annualizedLeakage), row.serviceMonths]),
+      )}
+    </div>
+  `;
+}
+
+function renderWatch() {
+  const w = state.watch;
+  const s = state.watchSummary;
+  $("watch").innerHTML = `
+    <p class="demo-label">${escapeHtml(w.label)}</p>
+    <div class="kpis">
+      ${kpi("Expired", s.counts.expired)}
+      ${kpi("30-day", s.counts.due30)}
+      ${kpi("60-day", s.counts.due60)}
+      ${kpi("90-day", s.counts.due90)}
+      ${kpi("Stalled red", s.counts.stalledRed)}
+      ${kpi("Production-stall risks", s.counts.productionStallRisks)}
+    </div>
+    <div class="card">
+      <h2>Credentialing & Expiration Watch</h2>
+      <p>CAQH 120-day cycle, PPO enrollments, licenses, DEA, and malpractice. Stalled packets: yellow &gt; 45 days, red &gt; 75 days, plus overdue 14-day follow-up.</p>
+      ${table(
+        ["Tier", "Stall", "Provider", "Role", "Office", "Category", "Subject", "Days", "Action"],
+        w.items.slice(0, 40).map((item) => [
+          `<span class="pill ${tierClass(item.alertTier)}">${item.alertTier}</span>`,
+          item.stallBand ? `<span class="pill ${item.stallBand}">${item.stallBand}</span>` : "—",
+          item.provider,
+          item.role,
+          item.office ?? "—",
+          item.category,
+          item.subject,
+          item.daysUntilDue ?? item.daysPending ?? "—",
+          item.recommendedAction,
+        ]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Top production-stall risks</h2>
+      ${table(
+        ["Rank", "Provider", "Office", "Score", "Impact", "Owner action"],
+        s.topProductionStallRisks.map((row) => [
+          row.rank,
+          row.provider,
+          row.office ?? "—",
+          row.riskScore,
+          row.payerImpact,
+          row.recommendedAction,
+        ]),
+      )}
+    </div>
+  `;
+}
+
+function renderEligibility() {
+  const e = state.eligibility;
+  $("eligibility").innerHTML = `
+    <p class="demo-label">${escapeHtml(e.label)}</p>
+    <div class="kpis">
+      ${kpi("Next-day checks", e.kpis.totalChecks)}
+      ${kpi("Lapsed coverage", e.kpis.lapsedCoverage)}
+      ${kpi("Unverified", e.kpis.unverifiedCoverage)}
+      ${kpi(`$${e.minRemaining}+ unused`, e.kpis.unusedBenefits500)}
+      ${kpi("Remaining benefits pool", money(e.kpis.remainingBenefitsPool))}
+      ${kpi("Deductible met", e.kpis.deductibleMet)}
+    </div>
+    <div class="card">
+      <h2>Next-Day Eligibility Pre-Check (4-Office Pilot)</h2>
+      <p>Internal front-desk queue for ${e.nextDay}. Records use appointment and chart tokens only. This view never sends patient-facing messages.</p>
+      ${table(
+        ["Office", "Checks", "Lapsed", "Unverified", `$${e.minRemaining}+`, "Remaining pool", "Deductible met"],
+        e.byOffice.map((row) => [
+          row.office,
+          row.totalChecks,
+          row.lapsedCoverage,
+          row.unverifiedCoverage,
+          row.unusedBenefits500,
+          money(row.remainingBenefitsPool),
+          row.deductibleMet,
+        ]),
+      )}
+    </div>
+    <div class="card">
+      <h2>Front-desk coverage alerts</h2>
+      ${e.frontDeskQueue.length === 0 ? `<p class="empty">No lapsed or unverified coverage in the next-day queue.</p>` : e.frontDeskQueue
+        .map(
+          (item) => `
+          <article class="queue-item">
+            <h3>${item.office} · ${item.appointmentTime} · ${item.coverageStatus}</h3>
+            <p>${item.apptToken} · ${item.chartToken} · ${item.payer}</p>
+            <ul>${item.checklist.map((step) => `<li>${step}</li>`).join("")}</ul>
+          </article>`,
+        )
+        .join("")}
+    </div>
+    <div class="card">
+      <h2>High-value unused benefits ($${e.minRemaining}+)</h2>
+      ${table(
+        ["Rank", "Office", "Time", "Appt token", "Chart token", "Payer", "Remaining", "Pending tx", "Score"],
+        e.unusedBenefits.map((row) => [
+          row.rank,
+          row.office,
+          row.appointmentTime,
+          row.apptToken,
+          row.chartToken,
+          row.payer,
+          money(row.remainingBenefits),
+          row.pendingTreatmentValue == null ? "—" : money(row.pendingTreatmentValue),
+          row.conversionScore,
+        ]),
+      )}
+    </div>
+  `;
+}
+
 function table(headers, rows) {
   return `<table><thead><tr>${headers.map((header) => `<th>${header}</th>`).join("")}</tr></thead><tbody>${rows
     .map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`)
@@ -317,7 +500,7 @@ function unique(values) {
 }
 
 function money(value) {
-  return `$${Number(value).toLocaleString()}`;
+  return `$${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function tierClass(tier) {
