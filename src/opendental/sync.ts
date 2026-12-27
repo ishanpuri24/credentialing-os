@@ -1,10 +1,12 @@
 /**
  * Pulls zero-PHI Open Dental snapshots used by Credentialing OS.
+ * Fast metadata queries run independently from heavy claimproc aggregates.
  */
 
 import type { ClinicRegistrySnapshot } from "../clinic-registry/client.js";
 import { OpenDentalClient, type FetchLike, type OpenDentalClientOptions } from "./client.js";
 import {
+  LIVE_TOP_PPO_SCHEDULE_LIMIT,
   SQL_CLINICS,
   SQL_COUNTS,
   SQL_FEE_SCHEDULES,
@@ -14,8 +16,12 @@ import {
   SQL_PROVIDERS,
   SQL_PROVIDERS_FALLBACK,
   SQL_TOP_CARRIERS,
-  SQL_TOP_FEES,
+  sqlTopFees,
 } from "./queries.js";
+
+export const FAST_QUERY_TIMEOUT_MS = 8_000;
+export const FEE_QUERY_TIMEOUT_MS = 8_000;
+export const AGGREGATE_QUERY_TIMEOUT_MS = 20_000;
 
 export interface OpenDentalCounts {
   clinics: number;
@@ -110,6 +116,17 @@ export interface LiveFeeComparison {
   dollarGap: number | null;
 }
 
+export interface SnapshotLoadState {
+  counts: boolean;
+  clinics: boolean;
+  carriers: boolean;
+  plans: boolean;
+  feeSchedules: boolean;
+  fees: boolean;
+  providers: boolean;
+  ppoAggregates: boolean;
+}
+
 export interface OpenDentalLiveSnapshot {
   counts: OpenDentalCounts;
   clinics: LiveClinic[];
@@ -122,88 +139,225 @@ export interface OpenDentalLiveSnapshot {
   ppoCdtAggregates: LivePpoCdtAggregate[];
   feeComparisons: LiveFeeComparison[];
   ppoAggregatesLive: boolean;
+  loaded: SnapshotLoadState;
   fetchedAt: string;
+}
+
+export interface OpenDentalSnapshotOptions extends OpenDentalClientOptions {
+  registry?: ClinicRegistrySnapshot;
+  onProgress?: (snapshot: OpenDentalLiveSnapshot) => void;
+}
+
+export function emptyOpenDentalCounts(): OpenDentalCounts {
+  return {
+    clinics: 0,
+    carriers: 0,
+    plans: 0,
+    feeSchedules: 0,
+    fees: 0,
+    activeDoctors: 0,
+    activeHygienists: 0,
+  };
+}
+
+export function emptySnapshotLoadState(): SnapshotLoadState {
+  return {
+    counts: false,
+    clinics: false,
+    carriers: false,
+    plans: false,
+    feeSchedules: false,
+    fees: false,
+    providers: false,
+    ppoAggregates: false,
+  };
+}
+
+export function emptyOpenDentalSnapshot(): OpenDentalLiveSnapshot {
+  return {
+    counts: emptyOpenDentalCounts(),
+    clinics: [],
+    carriers: [],
+    plans: [],
+    feeSchedules: [],
+    fees: [],
+    providers: [],
+    ppoAggregates: [],
+    ppoCdtAggregates: [],
+    feeComparisons: [],
+    ppoAggregatesLive: false,
+    loaded: emptySnapshotLoadState(),
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export function applyRegistryToSnapshot(
+  snapshot: OpenDentalLiveSnapshot,
+  registry?: ClinicRegistrySnapshot,
+): OpenDentalLiveSnapshot {
+  return finalizeSnapshot(snapshot, registry);
+}
+
+export function snapshotHasFastModules(snapshot: OpenDentalLiveSnapshot | null): boolean {
+  if (!snapshot) return false;
+  return (
+    snapshot.loaded.clinics ||
+    snapshot.loaded.carriers ||
+    snapshot.loaded.plans ||
+    snapshot.loaded.feeSchedules ||
+    snapshot.loaded.fees ||
+    snapshot.loaded.providers
+  );
 }
 
 export async function fetchOpenDentalCounts(
   options: OpenDentalClientOptions = {},
 ): Promise<OpenDentalCounts> {
   const client = new OpenDentalClient(options);
-  const rows = await client.shortQuery(SQL_COUNTS);
+  const rows = await client.shortQuery(SQL_COUNTS, { timeoutMs: FAST_QUERY_TIMEOUT_MS, maxRetries: 1 });
   return parseCounts(rows[0] ?? {});
 }
 
 export async function fetchOpenDentalSnapshot(
-  options: OpenDentalClientOptions & { registry?: ClinicRegistrySnapshot } = {},
+  options: OpenDentalSnapshotOptions = {},
 ): Promise<OpenDentalLiveSnapshot> {
   const client = new OpenDentalClient(options);
-  const counts = await fetchOpenDentalCounts(options);
+  let snapshot = emptyOpenDentalSnapshot();
+  const publish = (patch: Partial<OpenDentalLiveSnapshot>) => {
+    snapshot = finalizeSnapshot({ ...snapshot, ...patch, fetchedAt: new Date().toISOString() }, options.registry);
+    options.onProgress?.(snapshot);
+  };
 
-  const [clinicRows, carrierRows, planRows, feeSchedRows, feeRows, providerRows] = await Promise.all([
-    safeQuery(client, SQL_CLINICS),
-    safeQuery(client, SQL_TOP_CARRIERS),
-    safeQuery(client, SQL_PLAN_LINKAGE),
-    safeQuery(client, SQL_FEE_SCHEDULES),
-    safeQuery(client, SQL_TOP_FEES),
-    safeQuery(client, SQL_PROVIDERS).catch(() => safeQuery(client, SQL_PROVIDERS_FALLBACK)),
-  ]);
-
-  let clinics = clinicRows.map(parseClinic);
-  if (clinics.length === 0) {
-    try {
-      clinics = (await client.getClinics())
-        .filter((row) => !asBool(row.IsHidden ?? row.isHidden))
-        .map(parseClinic);
-    } catch {
-      clinics = [];
-    }
-  }
-
-  clinics = mergeRegistryClinics(clinics, options.registry);
-  const providers = mergeRegistryProviders(providerRows.map(parseProvider), options.registry);
-  const carriers = carrierRows.map(parseCarrier);
-  const plans = planRows.map(parsePlan);
-  const feeSchedules = feeSchedRows.map(parseFeeSchedule);
-  const fees = feeRows.map(parseFee);
-
-  let ppoAggregates: LivePpoAggregate[];
-  let ppoCdtAggregates: LivePpoCdtAggregate[];
-  let ppoAggregatesLive: boolean;
-  try {
-    ppoAggregates = (await client.shortQuery(SQL_PPO_AGGREGATES)).map(parsePpoAggregate);
-    ppoCdtAggregates = (await client.shortQuery(SQL_PPO_AGGREGATES_BY_CDT)).map(parsePpoCdtAggregate);
-    ppoAggregatesLive = ppoAggregates.length > 0 || ppoCdtAggregates.length > 0;
-  } catch {
-    ppoAggregates = [];
-    ppoCdtAggregates = [];
-    ppoAggregatesLive = false;
-  }
-
-  const feeComparisons = buildFeeComparisons({
-    clinics,
-    carriers,
-    plans,
-    feeSchedules,
-    fees,
+  const countsTask = runNamedQuery(client, "counts", SQL_COUNTS, FAST_QUERY_TIMEOUT_MS).then((rows) => {
+    if (!rows) return;
+    publish({
+      counts: parseCounts(rows[0] ?? {}),
+      loaded: { ...snapshot.loaded, counts: true },
+    });
   });
 
-  return {
-    counts: {
-      ...counts,
-      clinics: counts.clinics || clinics.length,
+  const clinicsTask = runNamedQuery(client, "clinics", SQL_CLINICS, FAST_QUERY_TIMEOUT_MS).then(async (rows) => {
+    let clinics = (rows ?? []).map(parseClinic);
+    if (clinics.length === 0) {
+      try {
+        clinics = (await client.getClinics())
+          .filter((row) => !asBool(row.IsHidden ?? row.isHidden))
+          .map(parseClinic);
+      } catch (error) {
+        logQueryFailure("clinicsFallback", error);
+        clinics = [];
+      }
+    }
+    if (clinics.length === 0 && !rows) return;
+    publish({
+      clinics,
+      loaded: { ...snapshot.loaded, clinics: true },
+    });
+  });
+
+  const carriersTask = runNamedQuery(client, "topCarriers", SQL_TOP_CARRIERS, FAST_QUERY_TIMEOUT_MS).then((rows) => {
+    if (!rows) return;
+    publish({
+      carriers: rows.map(parseCarrier),
+      loaded: { ...snapshot.loaded, carriers: true },
+    });
+  });
+
+  const plansTask = runNamedQuery(client, "plans", SQL_PLAN_LINKAGE, FAST_QUERY_TIMEOUT_MS).then((rows) => {
+    if (!rows) return;
+    publish({
+      plans: rows.map(parsePlan),
+      loaded: { ...snapshot.loaded, plans: true },
+    });
+  });
+
+  const feeSchedulesTask = runNamedQuery(client, "feeSchedules", SQL_FEE_SCHEDULES, FAST_QUERY_TIMEOUT_MS).then(
+    (rows) => {
+      if (!rows) return;
+      publish({
+        feeSchedules: rows.map(parseFeeSchedule),
+        loaded: { ...snapshot.loaded, feeSchedules: true },
+      });
     },
-    clinics,
-    carriers,
-    plans,
-    feeSchedules,
-    fees,
-    providers,
-    ppoAggregates,
-    ppoCdtAggregates,
-    feeComparisons,
-    ppoAggregatesLive,
-    fetchedAt: new Date().toISOString(),
-  };
+  );
+
+  const providersTask = runProvidersQuery(client).then((rows) => {
+    if (!rows) return;
+    publish({
+      providers: rows.map(parseProvider),
+      loaded: { ...snapshot.loaded, providers: true },
+    });
+  });
+
+  const feesTask = Promise.allSettled([feeSchedulesTask, plansTask, clinicsTask, carriersTask]).then(async () => {
+    if (!snapshot.loaded.feeSchedules) return;
+    const feeSchedNums = selectActiveFeeScheduleIds(snapshot.feeSchedules, snapshot.plans);
+    const clinicNums = snapshot.clinics.map((clinic) => clinic.clinicNum);
+    const rows = await runNamedQuery(
+      client,
+      "ucrVsPpoFees",
+      sqlTopFees(feeSchedNums, clinicNums),
+      FEE_QUERY_TIMEOUT_MS,
+    );
+    if (!rows) return;
+    publish({
+      fees: rows.map(parseFee),
+      loaded: { ...snapshot.loaded, fees: true },
+    });
+  });
+
+  const ppoTask = runNamedQuery(
+    client,
+    "ppoAggregates",
+    SQL_PPO_AGGREGATES,
+    AGGREGATE_QUERY_TIMEOUT_MS,
+    0,
+  ).then((rows) => {
+    if (!rows) return rows;
+    publish({
+      ppoAggregates: rows.map(parsePpoAggregate),
+    });
+    return rows;
+  });
+
+  const ppoCdtTask = runNamedQuery(
+    client,
+    "ppoCdtAggregates",
+    SQL_PPO_AGGREGATES_BY_CDT,
+    AGGREGATE_QUERY_TIMEOUT_MS,
+    0,
+  ).then((rows) => {
+    if (!rows) return rows;
+    publish({
+      ppoCdtAggregates: rows.map(parsePpoCdtAggregate),
+    });
+    return rows;
+  });
+
+  await Promise.allSettled([
+    countsTask,
+    clinicsTask,
+    carriersTask,
+    plansTask,
+    feeSchedulesTask,
+    providersTask,
+    feesTask,
+    ppoTask,
+    ppoCdtTask,
+  ]);
+
+  const ppoAggregatesLive = snapshot.ppoAggregates.length > 0 || snapshot.ppoCdtAggregates.length > 0;
+  snapshot = finalizeSnapshot(
+    {
+      ...snapshot,
+      ppoAggregatesLive,
+      loaded: { ...snapshot.loaded, ppoAggregates: ppoAggregatesLive },
+      fetchedAt: new Date().toISOString(),
+    },
+    options.registry,
+  );
+  options.onProgress?.(snapshot);
+  return snapshot;
 }
 
 export function resolveFeeAmount(
@@ -239,6 +393,53 @@ export function identifyUcrSchedule(schedules: LiveFeeSchedule[]): LiveFeeSchedu
   return outOfNetwork ?? schedules[0] ?? null;
 }
 
+export function selectActiveFeeScheduleIds(schedules: LiveFeeSchedule[], plans: LivePlanLink[]): number[] {
+  const ucr = identifyUcrSchedule(schedules);
+  const usage = new Map<number, number>();
+  for (const plan of plans) {
+    if (plan.feeSched > 0) usage.set(plan.feeSched, (usage.get(plan.feeSched) ?? 0) + 1);
+  }
+  const ranked = [...schedules]
+    .filter((row) => row.feeSchedNum !== ucr?.feeSchedNum)
+    .sort((left, right) => (usage.get(right.feeSchedNum) ?? 0) - (usage.get(left.feeSchedNum) ?? 0))
+    .slice(0, LIVE_TOP_PPO_SCHEDULE_LIMIT);
+  const ids = new Set<number>();
+  if (ucr) ids.add(ucr.feeSchedNum);
+  for (const schedule of ranked) ids.add(schedule.feeSchedNum);
+  return [...ids];
+}
+
+function finalizeSnapshot(
+  snapshot: OpenDentalLiveSnapshot,
+  registry?: ClinicRegistrySnapshot,
+): OpenDentalLiveSnapshot {
+  const clinics = snapshot.loaded.clinics ? mergeRegistryClinics(snapshot.clinics, registry) : snapshot.clinics;
+  const providers = snapshot.loaded.providers
+    ? mergeRegistryProviders(snapshot.providers, registry)
+    : snapshot.providers;
+  const counts = {
+    ...snapshot.counts,
+    clinics: snapshot.counts.clinics || clinics.length,
+  };
+  const feeComparisons =
+    snapshot.loaded.fees && snapshot.feeSchedules.length > 0
+      ? buildFeeComparisons({
+          clinics,
+          carriers: snapshot.carriers,
+          plans: snapshot.plans,
+          feeSchedules: snapshot.feeSchedules,
+          fees: snapshot.fees,
+        })
+      : snapshot.feeComparisons;
+  return {
+    ...snapshot,
+    counts,
+    clinics,
+    providers,
+    feeComparisons,
+  };
+}
+
 function buildFeeComparisons(input: {
   clinics: LiveClinic[];
   carriers: LiveCarrier[];
@@ -249,7 +450,10 @@ function buildFeeComparisons(input: {
   const ucr = identifyUcrSchedule(input.feeSchedules);
   if (!ucr) return [];
   const offices = input.clinics.length > 0 ? input.clinics : [{ clinicNum: 0, name: "All offices" } as LiveClinic];
-  const ppoSchedules = input.feeSchedules.filter((row) => row.feeSchedNum !== ucr.feeSchedNum);
+  const activeIds = new Set(selectActiveFeeScheduleIds(input.feeSchedules, input.plans));
+  const ppoSchedules = input.feeSchedules.filter(
+    (row) => row.feeSchedNum !== ucr.feeSchedNum && (activeIds.size === 0 || activeIds.has(row.feeSchedNum)),
+  );
   const cdtCodes = [...new Set(input.fees.map((row) => row.cdtCode))].sort();
   const comparisons: LiveFeeComparison[] = [];
 
@@ -318,8 +522,30 @@ function mergeRegistryProviders(providers: LiveProvider[], registry?: ClinicRegi
   });
 }
 
-async function safeQuery(client: OpenDentalClient, sql: string): Promise<Record<string, unknown>[]> {
-  return client.shortQuery(sql);
+async function runProvidersQuery(client: OpenDentalClient): Promise<Record<string, unknown>[] | null> {
+  const primary = await runNamedQuery(client, "providers", SQL_PROVIDERS, FAST_QUERY_TIMEOUT_MS);
+  if (primary) return primary;
+  return runNamedQuery(client, "providersFallback", SQL_PROVIDERS_FALLBACK, FAST_QUERY_TIMEOUT_MS);
+}
+
+async function runNamedQuery(
+  client: OpenDentalClient,
+  queryName: string,
+  sql: string,
+  timeoutMs: number,
+  maxRetries = 1,
+): Promise<Record<string, unknown>[] | null> {
+  try {
+    return await client.shortQuery(sql, { timeoutMs, maxRetries });
+  } catch (error) {
+    logQueryFailure(queryName, error);
+    return null;
+  }
+}
+
+function logQueryFailure(queryName: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : "query failed";
+  console.warn(`[od-live] ${queryName} failed:`, message.replace(/ODFHIR\s+\S+/gi, "ODFHIR [redacted]"));
 }
 
 function parseCounts(row: Record<string, unknown>): OpenDentalCounts {
